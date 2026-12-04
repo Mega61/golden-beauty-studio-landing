@@ -120,7 +120,7 @@ function Quincena({ view }: { view: ComisionesView }) {
 // ── El total y la compuerta ─────────────────────────────────────────────────
 
 function Resumen({ view }: { view: ComisionesView }) {
-  const { total, base, settlements, blockers, canAdmin, period, scope } = view;
+  const { total, tips, base, settlements, blockers, canAdmin, period, scope } = view;
   const pagadas = settlements.filter((s) => s.status === "pagada").length;
 
   return (
@@ -139,7 +139,7 @@ function Resumen({ view }: { view: ComisionesView }) {
 
         <div>
           <p style={{ margin: 0, fontSize: "var(--text-2xs)", color: "var(--color-ink-soft)" }}>
-            {scope === "propia" ? "Tu comisión" : "Total a pagar en comisiones"}
+            {scope === "propia" ? "Te pagamos" : "Total a pagar (comisiones + propinas)"}
           </p>
           {/* Figuras proporcionales: es un número solo, no una columna. */}
           <p
@@ -151,7 +151,7 @@ function Resumen({ view }: { view: ComisionesView }) {
               fontWeight: 600,
             }}
           >
-            {formatCOP(total)}
+            {formatCOP(total + tips)}
           </p>
         </div>
 
@@ -164,6 +164,8 @@ function Resumen({ view }: { view: ComisionesView }) {
             borderTop: "1px solid var(--color-ivory-deep)",
           }}
         >
+          <Cifra label="Comisiones" value={formatCOP(total)} />
+          <Cifra label="Propinas" value={formatCOP(tips)} />
           <Cifra label="Sobre lo cobrado" value={formatCOP(base)} />
           <Cifra
             label={settlements.length === 1 ? "Profesional" : "Profesionales"}
@@ -298,7 +300,7 @@ function Liquidacion({
               fontWeight: 600,
             }}
           >
-            {formatCOP(settlement.amount)}
+            {formatCOP(settlement.paidBeforeTips ? settlement.amount : settlement.toPay)}
           </p>
         </div>
 
@@ -309,6 +311,8 @@ function Liquidacion({
             gridTemplateColumns: "repeat(auto-fit, minmax(6.25rem, 1fr))",
           }}
         >
+          <Cifra label="Comisión" value={formatCOP(settlement.amount)} />
+          <Cifra label="Propinas" value={formatCOP(settlement.tips)} />
           <Cifra label="Sobre lo cobrado" value={formatCOP(settlement.base)} />
           <Cifra
             label={settlement.appointments === 1 ? "Cita" : "Citas"}
@@ -319,10 +323,19 @@ function Liquidacion({
           )}
         </div>
 
+        {settlement.tipsOwed === 0 ? null : (
+          <Aviso
+            tone="warn"
+            text={`Esta quincena se pagó cuando la liquidación todavía no sumaba propinas: se pagó solo la comisión. ${
+              view.scope === "propia" ? "Te debemos" : "Se le deben"
+            } ${formatCOP(settlement.tipsOwed)} de propinas.`}
+          />
+        )}
+
         {settlement.stale && settlement.runTotal !== null ? (
           <Aviso
             tone="warn"
-            text={`La liquidación guardada dice ${formatCOP(settlement.runTotal)} y las cuentas de hoy dan ${formatCOP(settlement.amount)}. Vuelve a calcular la quincena antes de pagar.`}
+            text={`La comisión guardada dice ${formatCOP(settlement.runTotal)} y las cuentas de hoy dan ${formatCOP(settlement.amount)}. Vuelve a calcular la quincena antes de pagar.`}
           />
         ) : null}
 
@@ -358,7 +371,7 @@ function Liquidacion({
               <MarcarPagada
                 quincena={view.period.periodStart}
                 eaProviderId={settlement.eaProviderId}
-                monto={formatCOP(settlement.amount)}
+                monto={formatCOP(settlement.toPay)}
                 bloqueado={!puedePagar}
               />
             ) : (
@@ -526,6 +539,16 @@ const COLUMNAS: ReadonlyArray<Column<SettlementAppointment>> = [
     text: (cita) => formatPesos(cita.base),
   },
   {
+    key: "propina",
+    header: "Propina",
+    from: "md",
+    listSlot: "oculto",
+    align: "end",
+    numeric: true,
+    render: (cita) => (cita.tip === 0 ? "—" : formatPesos(cita.tip)),
+    text: (cita) => (cita.tip === 0 ? "—" : formatPesos(cita.tip)),
+  },
+  {
     key: "comision",
     header: "Comisión",
     from: "siempre",
@@ -541,7 +564,7 @@ function Desglose({ settlement }: { settlement: ProviderSettlement }) {
   if (settlement.detail.length === 0) {
     return (
       <p style={{ margin: 0, fontSize: "var(--text-xs)", color: "var(--color-ink-soft)" }}>
-        Esta quincena no tiene ninguna cita con comisión.
+        Esta quincena no tiene ninguna cita con comisión ni propina.
       </p>
     );
   }

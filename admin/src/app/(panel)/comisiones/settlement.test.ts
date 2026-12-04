@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import type { CommissionEntryDetail } from "@/db/repositories/commission-entry";
+import type { AccountTip, CommissionEntryDetail } from "@/db/repositories/commission-entry";
 import type { CommissionRun, CommissionRunStatus } from "@/db/types";
 
 import {
   buildSettlements,
   settlementsBase,
+  settlementsTips,
   settlementsTotal,
+  splitTip,
+  TIPS_IN_PAYOUT_SINCE,
   type SettlementNames,
 } from "./settlement";
 
@@ -327,5 +330,78 @@ describe("los totales de la quincena", () => {
   it("una quincena sin liquidar vale cero, no null", () => {
     expect(settlementsTotal([])).toBe(0);
     expect(settlementsBase([])).toBe(0);
+  });
+});
+
+function propina(over: Partial<AccountTip> = {}): AccountTip {
+  return {
+    eaAppointmentId: 5001,
+    eaProviderId: LINA,
+    secondaryEaProviderId: null,
+    appointmentStartAt: new Date(2026, 8, 8, 14, 0, 0),
+    tip: 5_000,
+    ...over,
+  };
+}
+
+describe("propinas en la liquidación", () => {
+  it("la propina se suma a lo que se paga, no a la comisión ni a la base", () => {
+    const [lina] = buildSettlements(
+      [entrada({ eaAppointmentId: 5001, baseAmount: 100_000, amount: 40_000 })],
+      [liquidacion({ ea_provider_id: LINA, total: 40_000 })],
+      NOMBRES,
+      [propina({ eaAppointmentId: 5001, tip: 5_000 })],
+    );
+
+    expect(lina!.amount).toBe(40_000);
+    expect(lina!.base).toBe(100_000);
+    expect(lina!.tips).toBe(5_000);
+    expect(lina!.toPay).toBe(45_000);
+    // La comisión guardada sigue cuadrando: la propina no la vuelve "desactualizada".
+    expect(lina!.stale).toBe(false);
+    expect(lina!.appointments).toBe(1);
+    expect(lina!.detail[0]!.tip).toBe(5_000);
+  });
+
+  it("una cita con propina y sin comisión igual se le paga", () => {
+    const settlements = buildSettlements([], [], NOMBRES, [
+      propina({ eaAppointmentId: 6000, eaProviderId: SARA, tip: 3_000 }),
+    ]);
+
+    expect(settlements).toHaveLength(1);
+    expect(settlements[0]!.eaProviderId).toBe(SARA);
+    expect(settlements[0]!.amount).toBe(0);
+    expect(settlements[0]!.toPay).toBe(3_000);
+    expect(settlementsTips(settlements)).toBe(3_000);
+  });
+
+  it("a cuatro manos se parte por igual y el peso impar va a la principal", () => {
+    expect(splitTip(propina({ secondaryEaProviderId: SARA, tip: 5_001 }))).toEqual([
+      [LINA, 2_501],
+      [SARA, 2_500],
+    ]);
+    expect(splitTip(propina({ secondaryEaProviderId: LINA }))).toEqual([[LINA, 5_000]]);
+    expect(splitTip(propina({ eaProviderId: null }))).toEqual([]);
+  });
+
+  it("una quincena pagada antes del arreglo deja las propinas como deuda", () => {
+    const antes = new Date(TIPS_IN_PAYOUT_SINCE.getTime() - 1);
+    const [lina] = buildSettlements(
+      [entrada()],
+      [liquidacion({ ea_provider_id: LINA, status: "pagada", paid_at: antes })],
+      NOMBRES,
+      [propina({ tip: 5_500 })],
+    );
+    expect(lina!.paidBeforeTips).toBe(true);
+    expect(lina!.tipsOwed).toBe(5_500);
+
+    const [despues] = buildSettlements(
+      [entrada()],
+      [liquidacion({ ea_provider_id: LINA, status: "pagada", paid_at: TIPS_IN_PAYOUT_SINCE })],
+      NOMBRES,
+      [propina({ tip: 5_500 })],
+    );
+    expect(despues!.paidBeforeTips).toBe(false);
+    expect(despues!.tipsOwed).toBe(0);
   });
 });

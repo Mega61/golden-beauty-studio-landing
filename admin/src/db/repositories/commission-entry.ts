@@ -10,6 +10,21 @@ import type {
 import type { Db } from "./shared";
 
 /**
+ * La propina de una cuenta cerrada, con a quién le toca.
+ *
+ * Es 100 % de la técnica: no es ingreso del estudio ni base de comisión, pero
+ * entra por la caja del estudio y por eso se le paga en la liquidación.
+ */
+export type AccountTip = {
+  eaAppointmentId: number;
+  eaProviderId: number | null;
+  /** Cita a cuatro manos: la propina se reparte por partes iguales. */
+  secondaryEaProviderId: number | null;
+  appointmentStartAt: Date | null;
+  tip: Cop;
+};
+
+/**
  * La comisión de un renglón con el renglón y la cita pegados.
  *
  * Es lo que la pantalla de Comisiones necesita para el desglose: una fila de
@@ -239,6 +254,51 @@ export function commissionEntryRepository(db: Db) {
      * es `DATETIME` y el periodo se convierte con `fortnightBounds()`, que
      * ancla la medianoche en Bogotá.
      */
+    /**
+     * Las propinas de las cuentas cerradas del periodo.
+     *
+     * La propina no pasa por `commission_entry` —no es base de nada— pero es
+     * plata de la técnica que entró a las cuentas del estudio, así que la
+     * liquidación la tiene que sumar a lo que se le paga. Va por fecha de la
+     * cita, igual que la comisión, para que las dos caigan en la misma quincena.
+     */
+    async listTipsByPeriod(
+      from: Date,
+      to: Date,
+      opts: { eaProviderId?: number } = {},
+    ): Promise<AccountTip[]> {
+      let q = db
+        .selectFrom("appointment_finance as af")
+        .select([
+          "af.ea_appointment_id",
+          "af.ea_provider_id",
+          "af.secondary_ea_provider_id",
+          "af.appointment_start_at",
+          "af.tip",
+        ])
+        .where("af.closed_at", "is not", null)
+        .where("af.tip", ">", 0)
+        .where("af.appointment_start_at", ">=", from)
+        .where("af.appointment_start_at", "<", to);
+
+      if (opts.eaProviderId !== undefined) {
+        const id = opts.eaProviderId;
+        q = q.where((eb) =>
+          eb.or([eb("af.ea_provider_id", "=", id), eb("af.secondary_ea_provider_id", "=", id)]),
+        );
+      }
+
+      const rows = await q.orderBy("af.appointment_start_at").orderBy("af.id").execute();
+
+      return rows.map((row) => ({
+        eaAppointmentId: row.ea_appointment_id,
+        eaProviderId: row.ea_provider_id,
+        secondaryEaProviderId: row.secondary_ea_provider_id,
+        appointmentStartAt: row.appointment_start_at,
+        tip: row.tip,
+      }));
+    },
+
     async listClosedWithoutCommission(
       from: Date,
       to: Date,
