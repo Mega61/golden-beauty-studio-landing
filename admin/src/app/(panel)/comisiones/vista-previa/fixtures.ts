@@ -1,4 +1,4 @@
-import type { CommissionEntryDetail } from "@/db/repositories/commission-entry";
+import type { AccountTip, CommissionEntryDetail } from "@/db/repositories/commission-entry";
 import type { CommissionRun, CommissionRunStatus } from "@/db/types";
 import { fortnightBlockers, fortnightOf } from "@/jobs/commission-run";
 import { parseEaLocalDate } from "@/lib/ea";
@@ -7,6 +7,7 @@ import type { ComisionesView } from "../data";
 import {
   buildSettlements,
   settlementsBase,
+  settlementsTips,
   settlementsTotal,
   type SettlementNames,
 } from "../settlement";
@@ -175,6 +176,26 @@ function liquidacion(
   };
 }
 
+/** Propinas del periodo: una de Lina, y una a cuatro manos que se parte. */
+function propinas(): AccountTip[] {
+  return [
+    {
+      eaAppointmentId: 5001,
+      eaProviderId: LINA,
+      secondaryEaProviderId: null,
+      appointmentStartAt: new Date(2026, 8, 2, 10, 0, 0),
+      tip: 10_000,
+    },
+    {
+      eaAppointmentId: 5003,
+      eaProviderId: LINA,
+      secondaryEaProviderId: SARA,
+      appointmentStartAt: new Date(2026, 8, 8, 10, 0, 0),
+      tip: 5_000,
+    },
+  ];
+}
+
 export function fixtureComisionesView(caso: Caso): ComisionesView {
   seq = 0;
 
@@ -203,7 +224,8 @@ export function fixtureComisionesView(caso: Caso): ComisionesView {
     entries,
     propia ? runs.filter((run) => run.ea_provider_id === SARA) : runs,
     NOMBRES,
-  );
+    caso === "vacia" ? [] : propinas(),
+  ).filter((settlement) => !propia || settlement.eaProviderId === SARA);
 
   // La compuerta se arma con la misma función que en producción: dos citas sin
   // cobrar y el renglón marcado del retoque.
@@ -241,6 +263,7 @@ export function fixtureComisionesView(caso: Caso): ComisionesView {
     next: null,
     settlements,
     total: settlementsTotal(settlements),
+    tips: settlementsTips(settlements),
     base: settlementsBase(settlements),
     pending:
       caso === "bloqueada"

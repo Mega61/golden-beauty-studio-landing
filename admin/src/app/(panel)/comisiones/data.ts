@@ -20,6 +20,7 @@ import { loadRangeAppointments } from "../caja/data";
 import {
   buildSettlements,
   settlementsBase,
+  settlementsTips,
   settlementsTotal,
   type ProviderSettlement,
 } from "./settlement";
@@ -56,7 +57,10 @@ export type ComisionesView = {
   /** `null` = la siguiente todavía no empezó, así que no hay a dónde ir. */
   next: CommissionPeriod | null;
   settlements: ProviderSettlement[];
+  /** Comisiones de la quincena, sin propinas. */
   total: Cop;
+  /** Propinas de la quincena: se pagan con la comisión. */
+  tips: Cop;
   base: Cop;
   /**
    * Cuentas cerradas del periodo sin ninguna comisión calculada.
@@ -188,6 +192,7 @@ export async function loadComisionesView(
       next: period.periodEnd >= current.periodEnd ? null : shiftFortnight(period, 1),
       settlements: [],
       total: 0,
+      tips: 0,
       base: 0,
       pending: [],
       assessment,
@@ -204,7 +209,7 @@ export async function loadComisionesView(
 
   const [from, to] = fortnightBounds(period);
 
-  const [entries, runs, sinComision, assessment, names] = await Promise.all([
+  const [entries, runs, sinComision, assessment, names, tips] = await Promise.all([
     repos.commissionEntries.listDetailedByPeriod(
       period.periodStart,
       period.periodEnd,
@@ -214,6 +219,7 @@ export async function loadComisionesView(
     repos.commissionEntries.listClosedWithoutCommission(from, to),
     assessFortnight({ db, loadRange: loadRangeAppointments(createCachedEaClient()) }, { period, now }),
     loadNames(),
+    repos.commissionEntries.listTipsByPeriod(from, to, scopeOpts),
   ]);
 
   const settlements = buildSettlements(
@@ -222,6 +228,11 @@ export async function loadComisionesView(
       ? runs
       : runs.filter((run) => run.ea_provider_id === input.onlyEaProviderId),
     { providers: names.providers, services: names.services },
+    tips,
+    // Una propina a cuatro manos trae a la otra técnica: la vista propia no la muestra.
+  ).filter(
+    (settlement) =>
+      input.onlyEaProviderId === null || settlement.eaProviderId === input.onlyEaProviderId,
   );
 
   return {
@@ -233,6 +244,7 @@ export async function loadComisionesView(
     next: period.periodEnd >= current.periodEnd ? null : shiftFortnight(period, 1),
     settlements,
     total: settlementsTotal(settlements),
+    tips: settlementsTips(settlements),
     base: settlementsBase(settlements),
     pending: sinComision
       .filter(

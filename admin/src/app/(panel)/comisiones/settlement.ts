@@ -1,4 +1,4 @@
-import type { CommissionEntryDetail } from "@/db/repositories/commission-entry";
+import type { AccountTip, CommissionEntryDetail } from "@/db/repositories/commission-entry";
 import type {
   BasisPoints,
   CommissionRun,
@@ -43,6 +43,8 @@ export type SettlementAppointment = {
   date: string | null;
   base: Cop;
   amount: Cop;
+  /** La propina de la cita que le toca a esta técnica. No es comisión: va aparte. */
+  tip: Cop;
   flagged: boolean;
   /**
    * Cortesía de la casa: no se cobró y la comisión se calculó sobre el precio
@@ -56,8 +58,23 @@ export type SettlementAppointment = {
 export type ProviderSettlement = {
   eaProviderId: number;
   name: string;
-  /** Lo que hay que pagarle: la suma de sus entradas del periodo. */
+  /** Su comisión: la suma de sus entradas del periodo. */
   amount: Cop;
+  /**
+   * Sus propinas del periodo. Entraron por la caja del estudio y son 100 % de
+   * ella, así que se le pagan junto con la comisión.
+   */
+  tips: Cop;
+  /** Lo que hay que pagarle: comisión + propinas. */
+  toPay: Cop;
+  /**
+   * Propinas que se le deben de una quincena ya pagada.
+   *
+   * Hasta `TIPS_IN_PAYOUT_SINCE` la liquidación no sumaba propinas: una
+   * quincena pagada antes de esa fecha pagó solo la comisión, y sus propinas
+   * siguen pendientes. Cero en cualquier otro caso.
+   */
+  tipsOwed: Cop;
   /** Sobre cuánto cobrado se calculó. */
   base: Cop;
   appointments: number;
@@ -65,7 +82,7 @@ export type ProviderSettlement = {
   /** `null` = todavía no se ha liquidado la quincena de esta técnica. */
   status: CommissionRunStatus | null;
   runId: number | null;
-  /** El total que quedó guardado en `commission_run`. */
+  /** El total de **comisión** que quedó guardado en `commission_run` (sin propinas). */
   runTotal: Cop | null;
   /**
    * `true` = el total guardado no coincide con la suma de las entradas.
@@ -76,6 +93,8 @@ export type ProviderSettlement = {
    * resolver antes de pagar.
    */
   stale: boolean;
+  /** Quincena pagada cuando la liquidación todavía no sumaba propinas. */
+  paidBeforeTips: boolean;
   detail: SettlementAppointment[];
 };
 
@@ -87,6 +106,15 @@ export type SettlementNames = {
 };
 
 const SIN_NOMBRE = "Profesional";
+
+/**
+ * Desde cuándo "pagada" incluye las propinas.
+ *
+ * Antes de este arreglo la liquidación mostraba solo la comisión y las propinas
+ * se quedaban en la caja del estudio. Una quincena marcada pagada antes de esta
+ * fecha **no** las pagó, y la pantalla lo tiene que decir.
+ */
+export const TIPS_IN_PAYOUT_SINCE = new Date("2026-12-05T05:00:00Z"); // 5 dic, 00:00 Bogotá
 
 /**
  * Cómo se llama un renglón cuando EA no contestó.
@@ -112,7 +140,7 @@ function labelFor(entry: CommissionEntryDetail, services: ReadonlyMap<number, st
 }
 
 /** `YYYY-MM-DD` de la cita, en el calendario que ya trae la fila. */
-function dateOf(entry: CommissionEntryDetail): string | null {
+function dateOf(entry: { appointmentStartAt: Date | null }): string | null {
   if (entry.appointmentStartAt === null) return null;
   // El `DATETIME` lo devuelve el driver en la zona del proceso, que en la VM es
   // America/Bogota (`TZ` del contenedor). Se corta con los getters locales por
@@ -122,6 +150,25 @@ function dateOf(entry: CommissionEntryDetail): string | null {
   const month = String(at.getMonth() + 1).padStart(2, "0");
   const day = String(at.getDate()).padStart(2, "0");
   return `${at.getFullYear()}-${month}-${day}`;
+}
+
+/**
+ * Cuánto de una propina le toca a cada técnica.
+ *
+ * Una sola técnica se la lleva entera. A cuatro manos se parte por partes
+ * iguales —no hay un dato mejor: el combo reparte la comisión por el trabajo de
+ * cada una, pero la clienta deja la propina por la cita— y el peso impar va a
+ * la principal, para que la suma dé exacta.
+ */
+export function splitTip(tip: AccountTip): Array<[number, Cop]> {
+  const { eaProviderId: primary, secondaryEaProviderId: secondary } = tip;
+  if (primary === null) return secondary === null ? [] : [[secondary, tip.tip]];
+  if (secondary === null || secondary === primary) return [[primary, tip.tip]];
+  const half = Math.floor(tip.tip / 2);
+  return [
+    [primary, tip.tip - half],
+    [secondary, half],
+  ];
 }
 
 /**
@@ -140,9 +187,35 @@ export function buildSettlements(
   entries: readonly CommissionEntryDetail[],
   runs: readonly CommissionRun[],
   names: SettlementNames,
+  tips: readonly AccountTip[] = [],
 ): ProviderSettlement[] {
   const byProvider = new Map<number, ProviderSettlement>();
   const appointments = new Map<string, SettlementAppointment>();
+
+  function appointmentFor(
+    settlement: ProviderSettlement,
+    row: { eaAppointmentId: number; appointmentStartAt: Date | null },
+    houseCourtesy: boolean,
+  ): SettlementAppointment {
+    const key = `${settlement.eaProviderId}:${row.eaAppointmentId}`;
+    let appointment = appointments.get(key);
+    if (appointment === undefined) {
+      appointment = {
+        eaAppointmentId: row.eaAppointmentId,
+        date: dateOf(row),
+        base: 0,
+        amount: 0,
+        tip: 0,
+        flagged: false,
+        houseCourtesy,
+        lines: [],
+      };
+      appointments.set(key, appointment);
+      settlement.detail.push(appointment);
+      settlement.appointments += 1;
+    }
+    return appointment;
+  }
 
   function settlementFor(eaProviderId: number): ProviderSettlement {
     let settlement = byProvider.get(eaProviderId);
@@ -151,6 +224,9 @@ export function buildSettlements(
         eaProviderId,
         name: names.providers.get(eaProviderId) ?? `${SIN_NOMBRE} #${eaProviderId}`,
         amount: 0,
+        tips: 0,
+        toPay: 0,
+        tipsOwed: 0,
         base: 0,
         appointments: 0,
         flagged: 0,
@@ -158,6 +234,7 @@ export function buildSettlements(
         runId: null,
         runTotal: null,
         stale: false,
+        paidBeforeTips: false,
         detail: [],
       };
       byProvider.set(eaProviderId, settlement);
@@ -173,22 +250,7 @@ export function buildSettlements(
     settlement.base += entry.baseAmount;
     if (flagged) settlement.flagged += 1;
 
-    const key = `${entry.eaProviderId}:${entry.eaAppointmentId}`;
-    let appointment = appointments.get(key);
-    if (appointment === undefined) {
-      appointment = {
-        eaAppointmentId: entry.eaAppointmentId,
-        date: dateOf(entry),
-        base: 0,
-        amount: 0,
-        flagged: false,
-        houseCourtesy: entry.houseCourtesy,
-        lines: [],
-      };
-      appointments.set(key, appointment);
-      settlement.detail.push(appointment);
-      settlement.appointments += 1;
-    }
+    const appointment = appointmentFor(settlement, entry, entry.houseCourtesy);
 
     appointment.base += entry.baseAmount;
     appointment.amount += entry.amount;
@@ -205,16 +267,35 @@ export function buildSettlements(
     });
   }
 
+  // Después de las entradas, para que la propina caiga en la fila de su cita.
+  // Una cita con propina y sin comisión (la pagó entera una tarjeta regalo, o
+  // quedó sin regla) igual aparece: la propina se le debe de todas formas.
+  for (const tip of tips) {
+    for (const [eaProviderId, share] of splitTip(tip)) {
+      const settlement = settlementFor(eaProviderId);
+      settlement.tips += share;
+      appointmentFor(settlement, tip, false).tip += share;
+    }
+  }
+
   for (const run of runs) {
     const settlement = settlementFor(run.ea_provider_id);
     settlement.status = run.status;
     settlement.runId = run.id;
     settlement.runTotal = run.total;
     settlement.stale = run.total !== settlement.amount;
+    settlement.paidBeforeTips =
+      run.status === "pagada" && (run.paid_at === null || run.paid_at < TIPS_IN_PAYOUT_SINCE);
+  }
+
+  for (const settlement of byProvider.values()) {
+    settlement.toPay = settlement.amount + settlement.tips;
+    settlement.tipsOwed = settlement.paidBeforeTips ? settlement.tips : 0;
+    settlement.detail.sort((a, b) => (a.date ?? "").localeCompare(b.date ?? ""));
   }
 
   return [...byProvider.values()].sort(
-    (a, b) => b.amount - a.amount || a.name.localeCompare(b.name, "es-CO"),
+    (a, b) => b.toPay - a.toPay || a.name.localeCompare(b.name, "es-CO"),
   );
 }
 
@@ -223,6 +304,13 @@ export function settlementsTotal(settlements: readonly ProviderSettlement[]): Co
   let total = 0;
   for (const settlement of settlements) total += settlement.amount;
   return total;
+}
+
+/** Las propinas de la quincena: plata de las técnicas que hay que devolverles. */
+export function settlementsTips(settlements: readonly ProviderSettlement[]): Cop {
+  let tips = 0;
+  for (const settlement of settlements) tips += settlement.tips;
+  return tips;
 }
 
 /** La base sobre la que se calculó todo: lo cobrado que sí comisiona. */

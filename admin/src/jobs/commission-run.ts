@@ -67,9 +67,11 @@ import {
  * de `lib/ticket.ts`; acá solo se le pregunta. Tasa, vigencia y reparto a cuatro
  * manos son los de siempre.
  *
- * La propina va aparte y **jamás** entra a la base. Ya es 100 % de la técnica y
- * se entrega el mismo día; sumarla a la base sería pagarle 40 % encima de plata
- * que ya era suya. `computeTicketTotals()` la mantiene fuera de `netTotal` por
+ * La propina va aparte y **jamás** entra a la base: es 100 % de la técnica, y
+ * sumarla a la base sería pagarle 40 % encima de plata que ya era suya. Pero
+ * entra por la caja del estudio, así que **sí se le paga**: la pantalla de
+ * Comisiones la suma a lo que hay que pagar (`listTipsByPeriod()` +
+ * `comisiones/settlement.ts`), aparte de la comisión congelada acá. `computeTicketTotals()` la mantiene fuera de `netTotal` por
  * construcción, así que acá se pasa tal como está guardada y el test lo fija.
  *
  * ## Nada se recalcula en retrospectiva
