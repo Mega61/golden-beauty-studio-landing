@@ -265,7 +265,13 @@ export function TicketSheet({
                   : "Elige el método de pago"
                 : amountCharged === null
                 ? "Guardar"
-                : `Guardar · ${formatCOP(amountCharged)}`}
+                : prepagado > 0
+                  // Con adelanto o tarjeta, la cifra del botón es la que se
+                  // cobra hoy, no el total de la cuenta: es la que se mira.
+                  ? resto > 0
+                    ? `Guardar · cobrar ${formatCOP(resto)}`
+                    : "Guardar · ya pagado"
+                  : `Guardar · ${formatCOP(amountCharged)}`}
           </Button>
         </>
       }
@@ -465,6 +471,24 @@ export function TicketSheet({
                 valor={draft.totalOverride}
               />
 
+              {prepagado > 0 && amountCharged !== null ? (
+                <p style={{ margin: 0, fontSize: "var(--text-2xs)", color: "var(--color-ink-soft)" }}>
+                  Es el total de la cuenta.{" "}
+                  {abono > 0 && bono > 0
+                    ? `La tarjeta regalo y el adelanto pagan ${formatCOP(prepagado)}`
+                    : abono > 0
+                      ? `El adelanto paga ${formatCOP(abono)}`
+                      : `La tarjeta regalo paga ${formatCOP(bono)}`}
+                  {resto > 0 ? (
+                    <>
+                      : hoy se cobran <strong className="ui-num">{formatCOP(resto)}</strong>.
+                    </>
+                  ) : (
+                    ": hoy no se cobra nada."
+                  )}
+                </p>
+              ) : null}
+
               {editandoTotal ? (
                 <MotivoBlock
                   code={draft.varianceReasonCode}
@@ -552,6 +576,10 @@ export function TicketSheet({
 
               {adelanto > 0 ? (
                 <AdelantoResumen adelanto={adelanto} abono={abono} resto={resto} sobra={sobraAdelanto} />
+              ) : null}
+
+              {prepagado > 0 && amountCharged !== null && sobraAdelanto === 0 ? (
+                <PorCobrar total={amountCharged} prepagado={prepagado} resto={resto} />
               ) : null}
 
               {canCharge && prepagado > 0 && resto <= 0 ? (
@@ -1619,6 +1647,42 @@ function AdelantoResumen({
           : resto > 0
             ? `Ya entró a la caja el día que lo pagó. Queda ${formatCOP(resto)} por pagar.`
             : "Ya entró a la caja el día que lo pagó, y cubre toda la cuenta."}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * La cifra que se le cobra a la clienta hoy, grande: el total de la cuenta
+ * menos lo que ya pagaron la tarjeta regalo y el adelanto. Es lo que recepción
+ * le dice a la clienta, así que no puede quedar en una nota al pie.
+ */
+function PorCobrar({ total, prepagado, resto }: { total: Cop; prepagado: Cop; resto: Cop }) {
+  const fila = { margin: 0, display: "flex", justifyContent: "space-between", gap: "0.75rem" } as const;
+  return (
+    <div
+      style={{
+        display: "grid",
+        gap: "0.25rem",
+        padding: "0.625rem 0.875rem",
+        background: "var(--color-cream)",
+        border: "1px solid var(--hair-strong)",
+        borderRadius: "var(--radius-md)",
+      }}
+    >
+      <p style={{ ...fila, fontSize: "var(--text-xs)", color: "var(--color-ink-soft)" }}>
+        <span>Total de la cuenta</span>
+        <span className="ui-num">{formatCOP(total)}</span>
+      </p>
+      <p style={{ ...fila, fontSize: "var(--text-xs)", color: "var(--color-ink-soft)" }}>
+        <span>Ya pagado</span>
+        <span className="ui-num">−{formatCOP(prepagado)}</span>
+      </p>
+      <p style={{ ...fila, alignItems: "baseline", color: "var(--color-carbon)" }}>
+        <strong>Por cobrar hoy</strong>
+        <span className="ui-num" style={{ fontSize: "var(--text-xl)", fontWeight: 700 }}>
+          {formatCOP(Math.max(resto, 0))}
+        </span>
       </p>
     </div>
   );
