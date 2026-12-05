@@ -29,8 +29,12 @@ import { sentLabelOf } from "./data";
  * sin combo, `loadAppointmentForTemplate` ya trae los dos servicios.
  */
 
-/** La "plantilla" de una confirmación manual. Versionada como la del recordatorio. */
-export const MANUAL_CONFIRMATION_TEMPLATE = "manual-wa-me-confirmacion-v1";
+/**
+ * La "plantilla" de una confirmación manual. Versionada como la del recordatorio.
+ *
+ * `v2`: nombra a la técnica ("Tu cita de … con Mariana quedó agendada").
+ */
+export const MANUAL_CONFIRMATION_TEMPLATE = "manual-wa-me-confirmacion-v2";
 
 export type ManualConfirmationResult =
   | {
@@ -69,6 +73,7 @@ export async function registerManualConfirmation(
       buildConfirmationText({
         customerFirstName: appointment.customerFirstName,
         serviceName: appointment.serviceName,
+        providerFirstName: appointment.providerFirstName,
         start: appointment.start,
       }),
     );

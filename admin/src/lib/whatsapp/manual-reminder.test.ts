@@ -475,17 +475,18 @@ describe("MANUAL_TEMPLATE", () => {
 });
 
 describe("buildConfirmationText", () => {
-  it("confirma con el nombre, el servicio, el día y la hora, sin precio", () => {
+  it("confirma con el nombre, el servicio, la técnica, el día y la hora, sin precio", () => {
     const text = buildConfirmationText({
       customerFirstName: "LAURA",
       serviceName: "Semipermanente manos",
+      providerFirstName: "MARIANA",
       start: "2026-10-16 10:00:00" as never,
     });
     expect(text).toBe(
       [
         "¡Hola, Laura! ✨",
         "",
-        "Tu cita de Semipermanente manos quedó agendada 💅",
+        "Tu cita de Semipermanente manos con Mariana quedó agendada 💅",
         "📅 Viernes 16 de octubre",
         "🕒 10:00 a. m.",
         "📍 Golden Beauty Studio — Calle 69 Sur #43a - 41, primer piso, Sabaneta",
@@ -496,10 +497,11 @@ describe("buildConfirmationText", () => {
     expect(text).not.toMatch(/\$/);
   });
 
-  it("sin nombre ni servicio sigue siendo un mensaje", () => {
+  it("sin nombre, servicio ni técnica sigue siendo un mensaje", () => {
     const text = buildConfirmationText({
       customerFirstName: null,
       serviceName: null,
+      providerFirstName: null,
       start: "2026-10-16 13:30:00" as never,
     });
     const lines = text.split("\n");
