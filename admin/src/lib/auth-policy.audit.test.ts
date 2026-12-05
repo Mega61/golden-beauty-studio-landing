@@ -38,6 +38,7 @@ const TODAS: Capability[] = [
   "liquidacion:ver-todas",
   "comisiones:administrar",
   "equipo:administrar",
+  "clientes:crear",
   "clientes:editar",
   "clientes:fusionar",
   "catalogo:publicar",
@@ -81,6 +82,7 @@ const DEL_PLAN: Record<UserRole, Record<Capability, boolean | "segun-cobra">> = 
     "equipo:administrar": false,
     // Recepción crea y corrige clientas: es trabajo de mostrador, con la
     // clienta enfrente. Fusionar no, porque borra una fila de EA.
+    "clientes:crear": true,
     "clientes:editar": true,
     "clientes:fusionar": false,
     "catalogo:publicar": false,
@@ -124,6 +126,9 @@ const DEL_PLAN: Record<UserRole, Record<Capability, boolean | "segun-cobra">> = 
     "liquidacion:ver-todas": false,
     "comisiones:administrar": false,
     "equipo:administrar": false,
+    // Agenda en su columna: una clienta que llega por primera vez hay que
+    // crearla para poder agendarla. Corregir o fusionar, no.
+    "clientes:crear": true,
     "clientes:editar": false,
     "clientes:fusionar": false,
     "catalogo:publicar": false,
@@ -154,7 +159,7 @@ const DEL_PLAN: Record<UserRole, Record<Capability, boolean | "segun-cobra">> = 
 };
 
 describe("AUDIT · la matriz completa, celda por celda, contra el plan", () => {
-  it("87 celdas × las tres posiciones de TICKET_STAFF_COBRA", () => {
+  it("90 celdas × las tres posiciones de TICKET_STAFF_COBRA", () => {
     for (const role of ["owner", "admin", "staff"] as UserRole[]) {
       for (const capability of TODAS) {
         const esperado = DEL_PLAN[role][capability];

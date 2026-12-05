@@ -186,7 +186,7 @@ type EaCustomerPayload = {
 export async function crearClienta(input: ClientInput): Promise<ClientActionResult> {
   let session;
   try {
-    session = await requireCapability("clientes:editar");
+    session = await requireCapability("clientes:crear");
   } catch (error) {
     unstable_rethrow(error);
     if (error instanceof ForbiddenError) return { ok: false, message: "Tu rol no puede crear clientes." };

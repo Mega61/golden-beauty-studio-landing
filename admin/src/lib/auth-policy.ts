@@ -226,8 +226,11 @@ export function isAllowedIdentity(
  * - `liquidacion:ver-todas` — la quincena de todo el equipo.
  * - `comisiones:administrar` — reglas y `commission_run`.
  * - `equipo:administrar` — allowlist, enrolamiento TOTP, revocación de sesiones.
- * - `clientes:editar` — crear una clienta y corregir su teléfono o su nombre.
- *   Es trabajo de mostrador: recepción lo necesita con la clienta enfrente.
+ * - `clientes:crear` — dar de alta una clienta nueva. Lo tiene también la
+ *   técnica: puede agendar en su columna, y una clienta que llega por primera
+ *   vez no se puede agendar sin crearla. Solo **agrega** una fila en EA.
+ * - `clientes:editar` — corregir el teléfono o el nombre de una clienta que ya
+ *   existe. Es trabajo de mostrador: recepción lo necesita con la clienta enfrente.
  * - `clientes:fusionar` — unir dos filas de EA en una. **Borra una fila de
  *   clienta**, así que es de la dueña: es la única operación del panel que
  *   destruye un registro de EA en vez de agregarle uno.
@@ -313,6 +316,7 @@ export type Capability =
   | "liquidacion:ver-todas"
   | "comisiones:administrar"
   | "equipo:administrar"
+  | "clientes:crear"
   | "clientes:editar"
   | "clientes:fusionar"
   | "catalogo:publicar"
@@ -367,6 +371,7 @@ const MATRIX: Record<UserRole, ReadonlySet<Capability>> = {
     "liquidacion:ver-todas",
     "comisiones:administrar",
     "equipo:administrar",
+    "clientes:crear",
     "clientes:editar",
     "clientes:fusionar",
     "catalogo:publicar",
@@ -396,6 +401,7 @@ const MATRIX: Record<UserRole, ReadonlySet<Capability>> = {
     "caja:cerrar-dia",
     "reportes:ver",
     "agenda:ver-todas",
+    "clientes:crear",
     "clientes:editar",
     "diagnostico:ver",
     // Recepción es quien atiende el WhatsApp del estudio: manda los avisos y
@@ -422,6 +428,8 @@ const MATRIX: Record<UserRole, ReadonlySet<Capability>> = {
   staff: new Set<Capability>([
     "cuenta:cerrar-propia",
     "liquidacion:ver-propia",
+    // Agenda en su columna, y una clienta nueva hay que crearla para agendarla.
+    "clientes:crear",
     // Solo de su columna: el filtro por `ea_provider_id` va en el envío.
     "avisos:mis-citas",
   ]),
