@@ -73,10 +73,10 @@ export async function loadConfirmations(now: Date = new Date()): Promise<Confirm
       ea,
       await listRecentlyBooked(ea, {
         since: instantToEaLocal(recentSince(now)),
-        with: ["service", "customer"],
+        with: ["service", "customer", "provider"],
       }),
     );
-    appointments = found.flatMap(({ appointment, service, customer }) =>
+    appointments = found.flatMap(({ appointment, service, customer, provider }) =>
       appointment.bookedAt === null
         ? []
         : [
@@ -94,6 +94,7 @@ export async function loadConfirmations(now: Date = new Date()): Promise<Confirm
               serviceName: service?.name ?? null,
               customerId: appointment.customerId,
               providerId: appointment.providerId,
+              providerFirstName: provider?.firstName ?? null,
             },
           ],
     );
@@ -148,6 +149,7 @@ export async function loadConfirmations(now: Date = new Date()): Promise<Confirm
               buildConfirmationText({
                 customerFirstName: appointment.customerFirstName,
                 serviceName: row.serviceName,
+                providerFirstName: appointment.providerFirstName,
                 start: appointment.start,
               }),
             ),

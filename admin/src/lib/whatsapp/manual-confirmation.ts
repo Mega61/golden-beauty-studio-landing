@@ -44,6 +44,8 @@ export type ConfirmationAppointment = ManualReminderAppointment & {
   bookedAt: EaLocalDateTime;
   customerId: number | null;
   providerId: number | null;
+  /** El nombre de la técnica, para el mensaje. */
+  providerFirstName?: string | null;
 };
 
 /**

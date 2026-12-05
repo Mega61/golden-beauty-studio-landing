@@ -307,6 +307,12 @@ function serviceSuffix(serviceName: string | null): string {
   return serviceName?.trim() ? ` de ${serviceName.trim()}` : "";
 }
 
+/** `" con Mariana"`, o nada si la cita no tiene técnica. */
+function providerSuffix(providerFirstName: string | null | undefined): string {
+  const name = presentableFirstName(providerFirstName);
+  return name === null ? "" : ` con ${name}`;
+}
+
 /**
  * El recordatorio.
  *
@@ -339,15 +345,20 @@ export function buildReminderText(input: {
  * del estudio, que es por donde va a escribir si necesita cambiarla. Mismas
  * reglas y misma forma que el recordatorio, para que los dos se reconozcan
  * como del mismo estudio.
+ *
+ * Nombra a la técnica ("con Mariana"): la clienta sabe con quién va a estar
+ * desde que reserva.
  */
 export function buildConfirmationText(input: {
   customerFirstName: string | null;
   serviceName: string | null;
+  /** El nombre de la técnica (`providerFirstName` de EA). */
+  providerFirstName?: string | null;
   start: EaLocalDateTime;
 }): string {
   return composeMessage({
     customerFirstName: input.customerFirstName,
-    headline: `Tu cita${serviceSuffix(input.serviceName)} quedó agendada`,
+    headline: `Tu cita${serviceSuffix(input.serviceName)}${providerSuffix(input.providerFirstName)} quedó agendada`,
     dateLine: capitalize(formatDateLong(input.start)),
     start: input.start,
     closing: CLOSING_BOOKED,
