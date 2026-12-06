@@ -80,6 +80,12 @@ export type ResourceGridProps = {
   readOnly?: boolean;
   onPickSlot: (pick: SlotPick) => void;
   onPickAppointment: (appointment: GridEvent["appointment"]) => void;
+  /**
+   * Tocar un bloqueo (cierre, ausencia o excepción de horario). Sin esto las
+   * franjas no reciben el toque y caen al hueco de abajo, que abre "Nueva
+   * cita" encima de un rato bloqueado.
+   */
+  onPickBand?: (band: GridBand) => void;
   onMove: (pick: MovePick) => void;
   onResize: (pick: ResizePick) => void;
   /**
@@ -159,6 +165,7 @@ export function ResourceGrid({
   readOnly = false,
   onPickSlot,
   onPickAppointment,
+  onPickBand,
   onMove,
   onResize,
   onRevealHidden,
@@ -493,7 +500,19 @@ export function ResourceGrid({
                 ))}
 
               {column.bands.map((band) => (
-                <Band key={band.key} band={band} range={range} slotHeight={slotH} />
+                <Band
+                  key={band.key}
+                  band={band}
+                  range={range}
+                  slotHeight={slotH}
+                  // Con una cita armada para mover, el toque es para el hueco
+                  // de destino, también si cae debajo de un bloqueo.
+                  onPick={
+                    onPickBand && movingId === null && isPickableBand(band)
+                      ? () => onPickBand(band)
+                      : undefined
+                  }
+                />
               ))}
 
               {column.events.map((event) =>
@@ -593,34 +612,72 @@ const BAND_TITLE: Record<GridBand["kind"], string> = {
   unavailable: "La profesional no está disponible",
 };
 
+/**
+ * ¿La franja sale de un registro que se puede abrir?
+ *
+ * Los cierres y las ausencias siempre; el fuera de horario y el descanso solo
+ * cuando los puso una excepción de ese día. El plan semanal no: se cambia en
+ * Equipo, no tocando la grilla.
+ */
+function isPickableBand(band: GridBand): boolean {
+  if (band.sourceId === null) return false;
+  return (
+    band.origin === "blocked-period" ||
+    band.origin === "unavailability" ||
+    band.origin === "plan-exception"
+  );
+}
+
 function Band({
   band,
   range,
   slotHeight,
+  onPick,
 }: {
   band: GridBand;
   range: DayGrid["range"];
   slotHeight: number;
+  onPick?: () => void;
 }) {
   const box = spanBox(band.startMinute, band.endMinute, range, slotHeight);
+  const title =
+    band.origin === "plan-exception" && band.kind === "off-hours"
+      ? "Horario especial de ese día"
+      : BAND_TITLE[band.kind];
   const label = band.label ?? (band.kind === "off-hours" ? null : BAND_TITLE[band.kind]);
+  const className = [
+    styles.band,
+    BAND_CLASS[band.kind],
+    onPick ? styles.bandPickable : "",
+    band.clippedStart ? styles.clippedTop : "",
+    band.clippedEnd ? styles.clippedBottom : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  // La etiqueta solo aparece si la banda tiene alto para ella. Una franja de un
+  // slot con texto encima es ilegible y tapa la cita de al lado.
+  const content =
+    label && box.height >= 20 ? <span className={styles.bandLabel}>{label}</span> : null;
+
+  if (onPick) {
+    return (
+      <button
+        type="button"
+        className={className}
+        style={{ top: box.top, height: box.height }}
+        title={title}
+        aria-label={`${title}${band.label ? `: ${band.label}` : ""}. Ver, editar o eliminar`}
+        onClick={onPick}
+      >
+        {content}
+      </button>
+    );
+  }
 
   return (
-    <div
-      className={[
-        styles.band,
-        BAND_CLASS[band.kind],
-        band.clippedStart ? styles.clippedTop : "",
-        band.clippedEnd ? styles.clippedBottom : "",
-      ]
-        .filter(Boolean)
-        .join(" ")}
-      style={{ top: box.top, height: box.height }}
-      title={BAND_TITLE[band.kind]}
-    >
-      {/* La etiqueta solo aparece si la banda tiene alto para ella. Una franja
-          de un slot con texto encima es ilegible y tapa la cita de al lado. */}
-      {label && box.height >= 20 ? <span className={styles.bandLabel}>{label}</span> : null}
+    <div className={className} style={{ top: box.top, height: box.height }} title={title}>
+      {content}
     </div>
   );
 }

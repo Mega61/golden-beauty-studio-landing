@@ -482,6 +482,31 @@
   overflow: hidden;
 }
 
+/* Un bloqueo que se puede abrir: recibe el toque en vez de dejarlo caer al
+   hueco de abajo. Es un <button>: se le quita el cromo del sistema, y va antes
+   de las clases de tipo para que el tramado y los bordes de cada una ganen. */
+.bandPickable {
+  pointer-events: auto;
+  cursor: pointer;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+}
+
+.bandPickable:hover {
+  background-color: color-mix(in srgb, var(--color-ink-mute) 8%, transparent);
+}
+
+.bandPickable:focus-visible {
+  outline: 2px solid var(--color-gold-dark);
+  outline-offset: -2px;
+}
+
 /* Fuera de horario: tramado, no un gris plano. El gris plano se confunde con
    una superficie del sistema; el tramado se lee como "acá no va nada" y
    sobrevive a la impresión en blanco y negro. */
@@ -514,6 +539,7 @@
   border-top: 1px solid var(--hair-strong);
   border-bottom: 1px solid var(--hair-strong);
 }
+
 
 /* Cuando el tramo original se salía del rango visible, el borde se abre: uno
    cerrado mentiría sobre dónde termina. */
@@ -1105,6 +1131,30 @@
 .listRow:focus-visible {
   outline: 2px solid var(--color-gold-dark);
   outline-offset: -2px;
+}
+
+/* Un bloqueo en la lista: con el mismo tramado que en la grilla, para que se
+   lea como "acá no se agenda" y no como una cita más. */
+.listRow[data-block] {
+  background: var(--color-ivory-deep);
+}
+
+.listRow[data-block] .listStart {
+  font-size: var(--text-xs);
+  white-space: normal;
+}
+
+.listSwatch.listSwatchBlock {
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--color-ink-mute) 0 3px,
+    transparent 3px 6px
+  );
+}
+
+.listRows + .listRows,
+.listRows + .listEmpty {
+  border-top: 1px solid var(--hair);
 }
 
 /* El historial de Agenda Pro se ve igual que en la grilla: atenuado. */

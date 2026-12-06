@@ -41,15 +41,24 @@ import { buildDayGrid, type DayGrid } from "@/lib/calendar-layout";
 import type { ConflictReport } from "@/lib/conflict";
 import { addMinutes, eaDatePart, type EaLocalDate, type EaLocalDateTime } from "@/lib/ea/datetime";
 import type { Appointment } from "@/lib/ea/types";
-import { cancelAppointment, saveAppointment, saveBlock } from "./actions";
+import { cancelAppointment, removeBlock, saveAppointment, saveBlock } from "./actions";
 import { enviarConfirmacion } from "../recordatorios/actions";
 import { openWhatsappAfter } from "../recordatorios/open-whatsapp";
 import { AttendanceControl } from "../hoy/AttendanceControl";
 import { mapEaStatus } from "@/components/calendar/status-map";
 import { AdelantosCita } from "../caja/adelantos/DepositForms";
 import { AppointmentForm, type AppointmentDraft } from "./AppointmentForm";
+import { BlockDetail, describeBlock } from "./BlockDetail";
 import { BlockForm } from "./BlockForm";
-import type { BlockForm as BlockFormValues } from "./block-resource";
+import {
+  blockKey,
+  blockProviderId,
+  blocksOnDay,
+  findBlock,
+  formFromBlock,
+  type BlockForm as BlockFormValues,
+  type BlockRef,
+} from "./block-resource";
 import type { AgendaData } from "./data";
 import {
   isLegacyAgendaId,
@@ -122,7 +131,10 @@ type PanelState =
   /** Una cita del historial de Agenda Pro: solo se mira. */
   | { kind: "legacy"; item: LegacyAgendaItem }
   | { kind: "form"; draft: AppointmentDraft }
-  | { kind: "block"; date: EaLocalDate; providerId: number | null };
+  /** Con `editing`, el formulario reemplaza ese bloqueo en vez de sumar uno. */
+  | { kind: "block"; date: EaLocalDate; providerId: number | null; editing?: BlockRef }
+  /** Un bloqueo ya guardado: se mira, se edita o se quita. */
+  | { kind: "blockDetail"; block: BlockRef };
 
 export function AgendaClient({
   initial,
@@ -607,25 +619,59 @@ export function AgendaClient({
 
   const submitBlock = (values: BlockFormValues) => {
     setFormError(null);
+    const editing = panel.kind === "block" ? panel.editing : undefined;
     startSave(async () => {
-      const result = await saveBlock(values);
+      const result = await saveBlock(values, editing ? blockKey(editing) : undefined);
 
       if (result.status === "ok") {
         setPanel({ kind: "none" });
         toast({
-          message:
-            result.created === 1 ? "Bloqueo guardado." : `${result.created} bloqueos guardados.`,
+          message: editing
+            ? "Bloqueo actualizado."
+            : result.created === 1
+              ? "Bloqueo guardado."
+              : `${result.created} bloqueos guardados.`,
           tone: "ok",
         });
         void refresh();
         return;
       }
 
+      // Un fallo a medias ya escribió algo: la agenda tiene que mostrarlo.
+      void refresh();
+
       setFormError(
         result.status === "invalid"
           ? (result.errors[0]?.message ?? "Revisa el formulario.")
           : result.message,
       );
+    });
+  };
+
+  const doRemoveBlock = async (block: BlockRef) => {
+    // Confirma porque no hay "Deshacer": volver a crearlo le daría otro id, y
+    // para entonces la reserva web ya pudo haber ofrecido ese hueco.
+    const ok = await confirm({
+      title: "¿Eliminar el bloqueo?",
+      body: "Ese rato vuelve a quedar libre para agendar, también en la reserva en línea.",
+      confirmLabel: "Eliminar",
+      tone: "danger",
+    });
+    if (!ok) return;
+
+    startSave(async () => {
+      const result = await removeBlock(blockKey(block));
+      if (result.status === "ok") {
+        setPanel({ kind: "none" });
+        toast({ message: "Bloqueo eliminado.", tone: "ok" });
+        void refresh();
+        return;
+      }
+      toast({
+        message: result.status === "error" ? result.message : "No se pudo eliminar el bloqueo.",
+        tone: "error",
+      });
+      void refresh();
     });
   };
 
@@ -669,6 +715,33 @@ export function AgendaClient({
     }
     setPanel({ kind: "detail", appointment });
   };
+
+  const providerNames = useMemo(
+    () => new Map(data.providers.map((p) => [p.id, p.name])),
+    [data.providers],
+  );
+
+  /** Una técnica maneja solo los suyos; dueña y recepción, todos. */
+  const canManageBlock = (block: BlockRef) =>
+    !readOnly && (ownProviderId === null || blockProviderId(block) === ownProviderId);
+
+  const pickBlock = (block: BlockRef) => setPanel({ kind: "blockDetail", block });
+
+  const pickBand = (origin: string, sourceId: number | null) => {
+    const block = findBlock(origin, sourceId, data);
+    if (block) {
+      pickBlock(block);
+      return;
+    }
+    // Otro lo quitó entre dos refrescos: se dice, y se trae lo de ahora.
+    toast({ message: "Ese bloqueo ya no existe.", tone: "neutral" });
+    void refresh();
+  };
+
+  const listBlocks = useMemo(
+    () => new Map(dates.map((date) => [date, blocksOnDay(date, data)])),
+    [dates, data],
+  );
 
   const selectedId =
     panel.kind === "detail" ? panel.appointment.id : panel.kind === "legacy" ? panel.item.id : null;
@@ -735,14 +808,36 @@ export function AgendaClient({
       />
     ) : panel.kind === "block" ? (
       <BlockForm
+        // Como el de la cita: otro bloqueo a editar es otro formulario.
+        key={panel.editing ? `${panel.editing.resource}:${panel.editing.item.id}` : "nuevo"}
         providers={data.providers.map((p) => ({ id: p.id, name: p.name }))}
         date={panel.date}
         providerId={panel.providerId}
         lockedProviderId={ownProviderId}
+        initial={panel.editing ? formFromBlock(panel.editing) : null}
         saving={saving}
         error={formError}
         onSubmit={submitBlock}
-        onCancel={() => setPanel({ kind: "none" })}
+        onCancel={() =>
+          setPanel(panel.editing ? { kind: "blockDetail", block: panel.editing } : { kind: "none" })
+        }
+      />
+    ) : panel.kind === "blockDetail" ? (
+      <BlockDetail
+        block={panel.block}
+        providerNames={providerNames}
+        canManage={canManageBlock(panel.block)}
+        saving={saving}
+        onEdit={() => {
+          setFormError(null);
+          setPanel({
+            kind: "block",
+            date: dates[0],
+            providerId: blockProviderId(panel.block),
+            editing: panel.block,
+          });
+        }}
+        onRemove={() => doRemoveBlock(panel.block)}
       />
     ) : (
       detail
@@ -754,7 +849,11 @@ export function AgendaClient({
         ? "Nueva cita"
         : "Editar cita"
       : panel.kind === "block"
-        ? "Bloquear"
+        ? panel.editing
+          ? "Editar bloqueo"
+          : "Bloquear"
+        : panel.kind === "blockDetail"
+          ? "Bloqueo"
         : panel.kind === "legacy"
           ? "Cita de Agenda Pro"
           : "Cita";
@@ -857,6 +956,9 @@ export function AgendaClient({
                 today={today}
                 selectedId={selectedId}
                 onPickAppointment={pickAppointment}
+                blocks={listBlocks}
+                describeBlock={(block) => describeBlock(block, providerNames)}
+                onPickBlock={pickBlock}
               />
             ) : (
               <ResourceGrid
@@ -871,6 +973,7 @@ export function AgendaClient({
                 readOnly={readOnly}
                 onPickSlot={onPickSlot}
                 onPickAppointment={pickAppointment}
+                onPickBand={(band) => pickBand(band.origin, band.sourceId)}
                 onMove={onMove}
                 onResize={onResize}
                 onRevealHidden={(direction) =>
@@ -901,7 +1004,9 @@ export function AgendaClient({
           open={panel.kind !== "none"}
           onClose={() => setPanel({ kind: "none" })}
           title={panelTitle}
-          dismissable={panel.kind === "detail" || panel.kind === "legacy"}
+          dismissable={
+            panel.kind === "detail" || panel.kind === "legacy" || panel.kind === "blockDetail"
+          }
         >
           {body}
         </Panel>

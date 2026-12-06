@@ -17,7 +17,7 @@ import {
   type ServiceCapacity,
   type StationSlot,
 } from "@/lib/conflict";
-import { requireOwnProvider, requireSession } from "@/lib/dal";
+import { ForbiddenError, requireOwnProvider, requireSession } from "@/lib/dal";
 import { createEaClient, type EaClient } from "@/lib/ea/client";
 import { providerWorkingPlanExceptions } from "@/lib/ea/mapping";
 import {
@@ -32,7 +32,7 @@ import { EaApiError } from "@/lib/ea/errors";
 import { addDays, fetchWindow } from "@/components/calendar/range";
 import type { EaLocalDate, EaLocalDateTime } from "@/lib/ea/datetime";
 import { eaDatePart, parseEaLocalDateTime } from "@/lib/ea/datetime";
-import { planBlock, type BlockForm } from "./block-resource";
+import { planBlock, type BlockForm, type BlockKey } from "./block-resource";
 import type { ClientContext } from "./client-context";
 import { loadClientContext } from "./client-context-data";
 import { searchCustomers } from "./data";
@@ -317,20 +317,45 @@ export type BlockResult =
  * La elección la hace `planBlock()`, que es pura y está testeada; esto es lo que
  * la ejecuta. La validación se repite en el servidor aunque el cliente ya la
  * haya corrido — la acción se puede invocar sin pasar por el formulario.
+ *
+ * Con `replace`, es una **edición**: se escribe lo nuevo y, solo si entró
+ * entero, se quita el registro viejo. Al revés —quitar y después escribir— un
+ * fallo de EA en el medio dejaría a la técnica sin el bloqueo que tenía, y eso
+ * abre horas en la reserva pública sin que nadie lo note. Así, el peor caso es
+ * ver el bloqueo dos veces hasta reintentar.
  */
-export async function saveBlock(form: BlockForm): Promise<BlockResult> {
+export async function saveBlock(form: BlockForm, replace?: BlockKey): Promise<BlockResult> {
   // Los bloqueos del estudio los pone quien tiene el estudio a cargo; el de una
   // técnica, ella misma o quien la administre. `requireOwnProvider(null)` deja
   // pasar a `owner` y `reception` y frena a una `staff` que apunte a otra.
-  await requireOwnProvider(form.scope === "estudio" ? null : form.providerId);
+  if (form.scope === "estudio") {
+    await requireOwnProvider(null);
+  } else {
+    for (const providerId of form.providerIds) await requireOwnProvider(providerId);
+  }
 
   const planned = planBlock(form);
   if (!planned.ok) {
     return { status: "invalid", errors: planned.errors };
   }
 
+  const client = createEaClient();
+
+  // El permiso sobre el viejo se mira **antes** de escribir nada: una staff no
+  // puede "editar" el bloqueo de otra para quitárselo.
+  if (replace) {
+    try {
+      await requireOwnProvider(await blockOwner(client, replace));
+    } catch (error) {
+      if (error instanceof EaApiError && error.kind === "not_found") {
+        return { status: "error", message: "Ese bloqueo ya no existe. Actualiza la agenda." };
+      }
+      throw error;
+    }
+  }
+
+  let created = 0;
   try {
-    const client = createEaClient();
     const { plan } = planned;
 
     // En serie y no en paralelo: si el tercer día falla, los dos primeros ya
@@ -341,8 +366,6 @@ export async function saveBlock(form: BlockForm): Promise<BlockResult> {
     // discriminante y `plan.inputs[i]` vuelve a ser la unión de los tres
     // cuerpos. No es una pelea con el compilador: es que la unión discriminada
     // solo se estrecha una vez.
-    let created = 0;
-
     switch (plan.resource) {
       case "blocked_periods":
         for (const input of plan.inputs) {
@@ -363,39 +386,87 @@ export async function saveBlock(form: BlockForm): Promise<BlockResult> {
         }
         break;
     }
-
-    revalidatePath("/agenda");
-    return { status: "ok", created };
   } catch (error) {
     console.error("[agenda] no se pudo guardar el bloqueo", error);
+    revalidatePath("/agenda");
+    const partial =
+      created > 0 ? ` Alcanzaron a guardarse ${created}; revisa la agenda antes de reintentar.` : "";
     return {
       status: "error",
       message:
-        error instanceof EaApiError
+        (error instanceof EaApiError
           ? "Easy!Appointments rechazó el bloqueo."
-          : "No se pudo guardar el bloqueo.",
+          : "No se pudo guardar el bloqueo.") +
+        partial +
+        (replace ? " El bloqueo anterior sigue igual." : ""),
     };
   }
+
+  if (replace) {
+    try {
+      await removeBlockRecord(client, replace);
+    } catch (error) {
+      console.error("[agenda] no se pudo quitar el bloqueo reemplazado", error);
+      revalidatePath("/agenda");
+      return {
+        status: "error",
+        message:
+          "Se guardó el cambio, pero no se pudo quitar el bloqueo anterior: ahora se ven los dos. Tócalo y elimínalo.",
+      };
+    }
+  }
+
+  revalidatePath("/agenda");
+  return { status: "ok", created };
 }
 
-/** Quita un bloqueo. El "Deshacer" del toast llama acá. */
-export async function removeBlock(
-  resource: "blocked_periods" | "unavailabilities" | "working_plan_exceptions",
-  id: number,
-): Promise<WriteResult> {
-  await requireSession();
-
+/**
+ * Quita un bloqueo.
+ *
+ * Mira de quién es antes de borrarlo, igual que `saveBlock()` antes de
+ * crearlo: una staff solo quita los suyos, y los cierres del estudio solo
+ * quien puede ponerlos.
+ */
+export async function removeBlock(key: BlockKey): Promise<WriteResult> {
   try {
     const client = createEaClient();
-    if (resource === "blocked_periods") await client.blockedPeriods.remove(id);
-    else if (resource === "unavailabilities") await client.unavailabilities.remove(id);
-    else await client.workingPlanExceptions.remove(id);
+    await requireOwnProvider(await blockOwner(client, key));
+    await removeBlockRecord(client, key);
 
     revalidatePath("/agenda");
     return { status: "ok" };
   } catch (error) {
+    if (error instanceof EaApiError && error.kind === "not_found") {
+      revalidatePath("/agenda");
+      return { status: "error", message: "Ese bloqueo ya no existe. Actualiza la agenda." };
+    }
+    if (error instanceof ForbiddenError) {
+      return { status: "error", message: "Solo puedes quitar tus propios bloqueos." };
+    }
     return failure(error, "No se pudo quitar el bloqueo.");
   }
+}
+
+/** De quién es el registro, leído de EA y no de lo que mandó el navegador. */
+async function blockOwner(client: EaClient, key: BlockKey): Promise<number | null> {
+  if (key.resource === "blocked_periods") return null;
+  if (key.resource === "unavailabilities") {
+    return (await client.unavailabilities.get(key.id)).providerId;
+  }
+  const exception = (await client.workingPlanExceptions.list()).find((e) => e.id === key.id);
+  if (!exception) {
+    throw new EaApiError(`No existe una excepción de plan con id ${key.id}.`, {
+      kind: "not_found",
+      path: "providers",
+    });
+  }
+  return exception.providerId;
+}
+
+async function removeBlockRecord(client: EaClient, key: BlockKey): Promise<void> {
+  if (key.resource === "blocked_periods") await client.blockedPeriods.remove(key.id);
+  else if (key.resource === "unavailabilities") await client.unavailabilities.remove(key.id);
+  else await client.workingPlanExceptions.remove(key.id);
 }
 
 // ---------------------------------------------------------------------------

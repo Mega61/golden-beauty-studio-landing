@@ -17,14 +17,21 @@ import type { HistoryIndex, MetaIndex } from "./types";
  *
  * Solo lectura a propósito: mover y estirar son gestos de la grilla, donde se
  * ve el hueco de destino. Desde acá se consulta, y desde el detalle se edita.
+ *
+ * Los bloqueos del día van arriba, antes de las citas: es lo primero que hay
+ * que saber de un día ("hoy Mariana sale a las 2"), y desde el celular la
+ * lista es donde más se mira.
  */
-export function AgendaList({
+export function AgendaList<B>({
   days,
   meta,
   history,
   today,
   selectedId,
   onPickAppointment,
+  blocks,
+  describeBlock,
+  onPickBlock,
 }: {
   days: readonly AgendaListDay[];
   meta: MetaIndex;
@@ -32,11 +39,16 @@ export function AgendaList({
   today: EaLocalDate;
   selectedId: number | null;
   onPickAppointment: (appointment: Appointment) => void;
+  /** Los bloqueos de cada día. Genérico: la lista no sabe de recursos de EA. */
+  blocks?: ReadonlyMap<EaLocalDate, readonly B[]>;
+  describeBlock?: (block: B) => { title: string; who: string; time: string; reason: string | null };
+  onPickBlock?: (block: B) => void;
 }) {
   return (
     <div className={styles.list}>
       {days.map((day) => {
         const isToday = day.date === today;
+        const dayBlocks = describeBlock ? (blocks?.get(day.date) ?? []) : [];
         return (
           <section
             key={day.date}
@@ -57,6 +69,38 @@ export function AgendaList({
                     : `${day.rows.length} citas`}
               </span>
             </h2>
+
+            {dayBlocks.length > 0 && describeBlock ? (
+              <ul className={styles.listRows}>
+                {dayBlocks.map((block, index) => {
+                  const summary = describeBlock(block);
+                  return (
+                    <li key={index}>
+                      <button
+                        type="button"
+                        className={styles.listRow}
+                        data-block="true"
+                        onClick={() => onPickBlock?.(block)}
+                      >
+                        <span className={styles.listTime}>
+                          <span className={styles.listStart}>{summary.time}</span>
+                        </span>
+                        <span className={`${styles.listSwatch} ${styles.listSwatchBlock}`} aria-hidden="true" />
+                        <span className={styles.listBody}>
+                          <span className={styles.listWho}>{summary.title}</span>
+                          <span className={styles.listWhat}>
+                            {summary.who}
+                            {summary.reason ? (
+                              <span className={styles.listProv}> · {summary.reason}</span>
+                            ) : null}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
 
             {day.rows.length === 0 ? (
               <p className={styles.listEmpty}>Sin citas.</p>
