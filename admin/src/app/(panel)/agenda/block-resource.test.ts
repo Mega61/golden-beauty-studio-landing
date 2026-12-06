@@ -1,14 +1,24 @@
 import { describe, expect, it } from "vitest";
 
-import { parseEaLocalDate } from "@/lib/ea/datetime";
-import { describePlan, planBlock, type BlockForm, type BlockPlan } from "./block-resource";
+import { parseEaLocalDate, parseEaLocalDateTime } from "@/lib/ea/datetime";
+import {
+  blocksOnDay,
+  describePlan,
+  findBlock,
+  formFromBlock,
+  planBlock,
+  type BlockForm,
+  type BlockPlan,
+  type BlockRef,
+} from "./block-resource";
 
 const d = (value: string) => parseEaLocalDate(value);
+const dt = (value: string) => parseEaLocalDateTime(value);
 
 function form(overrides: Partial<BlockForm> = {}): BlockForm {
   return {
     scope: "profesional",
-    providerId: 7,
+    providerIds: [7],
     kind: "ausencia",
     startDate: d("2026-09-02"),
     endDate: d("2026-09-02"),
@@ -53,7 +63,7 @@ describe("los tres casos de § El regalo escondido", () => {
   it("«el estudio cierra el 25 y 26 de diciembre» → blocked_periods", () => {
     const { plan, days } = planOf({
       scope: "estudio",
-      providerId: null,
+      providerIds: [],
       allDay: true,
       startDate: d("2026-12-25"),
       endDate: d("2026-12-26"),
@@ -146,7 +156,7 @@ describe("un registro por día, no uno que abarque el rango", () => {
   it("el cierre del estudio sí es un solo registro", () => {
     const { plan } = planOf({
       scope: "estudio",
-      providerId: null,
+      providerIds: [],
       allDay: true,
       endDate: d("2026-09-05"),
     });
@@ -176,7 +186,7 @@ describe("día completo", () => {
 
 describe("motivo", () => {
   it("un cierre sin motivo se llama «Cerrado» en vez de quedar sin nombre", () => {
-    const { plan } = planOf({ scope: "estudio", providerId: null, allDay: true, reason: "   " });
+    const { plan } = planOf({ scope: "estudio", providerIds: [], allDay: true, reason: "   " });
     expect(plan.inputs[0]).toMatchObject({ name: "Cerrado" });
   });
 
@@ -197,15 +207,15 @@ describe("validación", () => {
     return result.errors;
   };
 
-  it("una profesional sin elegir es un error del campo, no un throw", () => {
-    expect(fail({ providerId: null })).toContainEqual({
-      field: "providerId",
-      message: "Elige a quién le aplica.",
+  it("ninguna profesional elegida es un error del campo, no un throw", () => {
+    expect(fail({ providerIds: [] })).toContainEqual({
+      field: "providerIds",
+      message: "Elige al menos una profesional.",
     });
   });
 
   it("el estudio no necesita profesional", () => {
-    expect(planBlock(form({ scope: "estudio", providerId: null })).ok).toBe(true);
+    expect(planBlock(form({ scope: "estudio", providerIds: [] })).ok).toBe(true);
   });
 
   it("rechaza el rango de fechas invertido", () => {
@@ -232,8 +242,8 @@ describe("validación", () => {
   // § Piso de accesibilidad pide resumen de errores al enviar: hace falta la
   // lista completa, no el primero que aparezca.
   it("devuelve todos los errores de una, no el primero", () => {
-    const errores = fail({ providerId: null, endDate: d("2026-08-01"), endTime: "01:00" });
-    expect(errores.map((e) => e.field).sort()).toEqual(["endDate", "endTime", "providerId"]);
+    const errores = fail({ providerIds: [], endDate: d("2026-08-01"), endTime: "01:00" });
+    expect(errores.map((e) => e.field).sort()).toEqual(["endDate", "endTime", "providerIds"]);
   });
 });
 
@@ -260,17 +270,191 @@ describe("describePlan", () => {
   });
 
   it("el cierre del estudio se cuenta en días, no en registros", () => {
-    const uno = planOf({ scope: "estudio", providerId: null, allDay: true });
+    const uno = planOf({ scope: "estudio", providerIds: [], allDay: true });
     expect(describePlan(uno.plan, uno.days)).toBe("Se va a cerrar el estudio ese día.");
 
     const varios = planOf({
       scope: "estudio",
-      providerId: null,
+      providerIds: [],
       allDay: true,
       endDate: d("2026-09-05"),
     });
     expect(describePlan(varios.plan, varios.days)).toBe(
       "Se va a cerrar el estudio 4 días seguidos.",
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Varias profesionales
+// ---------------------------------------------------------------------------
+
+describe("un bloqueo para varias profesionales", () => {
+  it("escribe una ausencia por profesional y por día", () => {
+    const inputs = inputsOf("unavailabilities", {
+      providerIds: [7, 9],
+      endDate: d("2026-09-03"),
+      reason: "Capacitación",
+    });
+    expect(inputs.map((i) => [i.providerId, i.start, i.end])).toEqual([
+      [7, "2026-09-02 14:00:00", "2026-09-02 16:00:00"],
+      [7, "2026-09-03 14:00:00", "2026-09-03 16:00:00"],
+      [9, "2026-09-02 14:00:00", "2026-09-02 16:00:00"],
+      [9, "2026-09-03 14:00:00", "2026-09-03 16:00:00"],
+    ]);
+    expect(inputs.every((i) => i.notes === "Capacitación")).toBe(true);
+  });
+
+  it("escribe un día libre por profesional", () => {
+    const inputs = inputsOf("working_plan_exceptions", {
+      kind: "horario",
+      allDay: true,
+      providerIds: [7, 9],
+    });
+    expect(inputs.map((i) => [i.providerId, i.startDate, i.startTime])).toEqual([
+      [7, "2026-09-02", null],
+      [9, "2026-09-02", null],
+    ]);
+  });
+
+  it("no duplica a una profesional marcada dos veces", () => {
+    expect(inputsOf("unavailabilities", { providerIds: [7, 7] })).toHaveLength(1);
+  });
+
+  it("dice de dónde sale el total", () => {
+    const { plan, days } = planOf({ providerIds: [7, 9], endDate: d("2026-09-04") });
+    expect(describePlan(plan, days)).toBe(
+      "Se van a registrar 6 ausencias de profesional: 2 profesionales × 3 días.",
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Editar: del registro al formulario, y de vuelta
+// ---------------------------------------------------------------------------
+
+describe("formFromBlock", () => {
+  /** Lo que `planBlock()` escribiría con el formulario prellenado. */
+  const roundTrip = (ref: BlockRef) => {
+    const result = planBlock(formFromBlock(ref));
+    if (!result.ok) throw new Error(JSON.stringify(result.errors));
+    return result.plan;
+  };
+
+  it("una ausencia vuelve como la misma ausencia", () => {
+    const item = {
+      id: 31,
+      bookedAt: null,
+      start: dt("2026-09-02 14:00:00"),
+      end: dt("2026-09-02 16:00:00"),
+      hash: null,
+      location: null,
+      notes: "Médico",
+      providerId: 7,
+      googleCalendarId: null,
+      caldavCalendarId: null,
+    };
+    const plan = roundTrip({ resource: "unavailabilities", item });
+    expect(plan).toEqual({
+      resource: "unavailabilities",
+      inputs: [{ start: item.start, end: item.end, notes: "Médico", providerId: 7 }],
+    });
+  });
+
+  it("un cierre de varios días de todo el día vuelve igual, y «Cerrado» no se vuelve motivo", () => {
+    const item = {
+      id: 4,
+      name: "Cerrado",
+      start: dt("2026-12-25 00:00:00"),
+      end: dt("2026-12-26 23:59:59"),
+      notes: null,
+    };
+    const form = formFromBlock({ resource: "blocked_periods", item });
+    expect(form).toMatchObject({ scope: "estudio", allDay: true, reason: "" });
+    expect(roundTrip({ resource: "blocked_periods", item })).toEqual({
+      resource: "blocked_periods",
+      inputs: [{ name: "Cerrado", start: item.start, end: item.end, notes: null }],
+    });
+  });
+
+  it("un día libre vuelve como día libre de la misma profesional", () => {
+    const item = {
+      id: 12,
+      startDate: d("2026-09-02"),
+      endDate: d("2026-09-02"),
+      startTime: null,
+      endTime: null,
+      breaks: [],
+      providerId: 9,
+    };
+    expect(roundTrip({ resource: "working_plan_exceptions", item })).toEqual({
+      resource: "working_plan_exceptions",
+      inputs: [
+        {
+          startDate: item.startDate,
+          endDate: item.endDate,
+          startTime: null,
+          endTime: null,
+          breaks: [],
+          providerId: 9,
+        },
+      ],
+    });
+  });
+});
+
+describe("findBlock y blocksOnDay", () => {
+  const data = {
+    blockedPeriods: [
+      { id: 1, name: "Navidad", start: dt("2026-12-24 00:00:00"), end: dt("2026-12-25 23:59:59"), notes: null },
+    ],
+    unavailabilities: [
+      {
+        id: 2,
+        bookedAt: null,
+        start: dt("2026-12-24 14:00:00"),
+        end: dt("2026-12-24 16:00:00"),
+        hash: null,
+        location: null,
+        notes: null,
+        providerId: 7,
+        googleCalendarId: null,
+        caldavCalendarId: null,
+      },
+    ],
+    providers: [
+      {
+        id: 9,
+        workingPlanExceptions: [
+          {
+            id: 3,
+            startDate: d("2026-12-24"),
+            endDate: d("2026-12-24"),
+            startTime: "11:00",
+            endTime: "15:00",
+            breaks: [],
+            providerId: null,
+          },
+        ],
+      },
+    ],
+  };
+
+  it("encuentra cada franja por su origen, y la excepción con su dueña", () => {
+    expect(findBlock("blocked-period", 1, data)?.resource).toBe("blocked_periods");
+    expect(findBlock("unavailability", 2, data)?.resource).toBe("unavailabilities");
+    const exception = findBlock("plan-exception", 3, data);
+    expect(exception?.resource === "working_plan_exceptions" && exception.item.providerId).toBe(9);
+  });
+
+  it("no inventa un bloqueo para el plan semanal ni para uno ya borrado", () => {
+    expect(findBlock("plan", null, data)).toBeNull();
+    expect(findBlock("unavailability", 99, data)).toBeNull();
+  });
+
+  it("lista los bloqueos del día, los de todo el día primero", () => {
+    expect(blocksOnDay(d("2026-12-24"), data).map((b) => b.item.id)).toEqual([1, 3, 2]);
+    expect(blocksOnDay(d("2026-12-25"), data).map((b) => b.item.id)).toEqual([1]);
+    expect(blocksOnDay(d("2026-12-26"), data)).toEqual([]);
   });
 });

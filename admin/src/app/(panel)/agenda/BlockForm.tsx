@@ -6,7 +6,7 @@ import styles from "@/components/calendar/calendar.module.css";
 import type { ProviderOption } from "@/components/calendar/types";
 import { Button } from "@/components/ui/Button";
 import { Checkbox, Field, FormErrorSummary, TextInput } from "@/components/ui/Field";
-import { Combobox, DateField, TimeField } from "@/components/ui/Pickers";
+import { DateField, TimeField } from "@/components/ui/Pickers";
 import type { EaLocalDate } from "@/lib/ea/datetime";
 import { describePlan, planBlock, type BlockForm as BlockFormValues } from "./block-resource";
 
@@ -32,6 +32,8 @@ export type BlockFormProps = {
   providerId?: number | null;
   /** Una técnica solo puede bloquearse a sí misma. */
   lockedProviderId?: number | null;
+  /** Con valores, el formulario **edita** ese bloqueo en vez de crear uno. */
+  initial?: BlockFormValues | null;
   saving: boolean;
   error: string | null;
   onSubmit: (values: BlockFormValues) => void;
@@ -43,14 +45,16 @@ export function BlockForm({
   date,
   providerId = null,
   lockedProviderId = null,
+  initial = null,
   saving,
   error,
   onSubmit,
   onCancel,
 }: BlockFormProps) {
-  const [values, setValues] = useState<BlockFormValues>({
-    scope: lockedProviderId !== null ? "profesional" : providerId !== null ? "profesional" : "estudio",
-    providerId: lockedProviderId ?? providerId,
+  const preset = lockedProviderId ?? providerId;
+  const [values, setValues] = useState<BlockFormValues>(() => initial ?? {
+    scope: preset !== null ? "profesional" : "estudio",
+    providerIds: preset !== null ? [preset] : [],
     kind: "ausencia",
     startDate: date,
     endDate: date,
@@ -59,7 +63,18 @@ export function BlockForm({
     endTime: "13:00",
     reason: "",
   });
+  const editing = initial !== null;
   const [submitted, setSubmitted] = useState(false);
+
+  const toggleProvider = (id: number, on: boolean) =>
+    setValues((current) => ({
+      ...current,
+      providerIds: on
+        ? [...current.providerIds.filter((p) => p !== id), id]
+        : current.providerIds.filter((p) => p !== id),
+    }));
+
+  const allPicked = providers.length > 0 && providers.every((p) => values.providerIds.includes(p.id));
 
   const set = <K extends keyof BlockFormValues>(key: K, value: BlockFormValues[K]) =>
     setValues((current) => ({ ...current, [key]: value }));
@@ -106,7 +121,7 @@ export function BlockForm({
               <span className={styles.choiceText}>
                 <span className={styles.choiceTitle}>Todo el estudio</span>
                 <span className={styles.choiceHint}>
-                  Un festivo, vacaciones, una obra. Tapa a todo el equipo.
+                  Un festivo, vacaciones, una obra. Tapa a todas las profesionales.
                 </span>
               </span>
             </label>
@@ -120,9 +135,13 @@ export function BlockForm({
               onChange={() => setValues((c) => ({ ...c, scope: "profesional" }))}
             />
             <span className={styles.choiceText}>
-              <span className={styles.choiceTitle}>Una profesional</span>
+              <span className={styles.choiceTitle}>
+                {lockedProviderId === null ? "Solo algunas profesionales" : "Solo yo"}
+              </span>
               <span className={styles.choiceHint}>
-                No está un rato, o ese día trabaja en otro horario.
+                {lockedProviderId === null
+                  ? "Una o varias. No están un rato, o ese día trabajan en otro horario."
+                  : "No estás un rato, o ese día trabajas en otro horario."}
               </span>
             </span>
           </label>
@@ -131,20 +150,56 @@ export function BlockForm({
 
       {values.scope === "profesional" ? (
         <>
-          <Anchored field="providerId">
-            <Field label="Profesional" required error={errorFor(errors, "providerId", submitted)}>
-              {(wired) => (
-                <Combobox<number | null>
-                  {...wired}
-                  value={values.providerId}
-                  disabled={lockedProviderId !== null}
-                  options={providers.map((provider) => ({ value: provider.id, label: provider.name }))}
-                  onChange={(id) => set("providerId", id)}
-                  placeholder="Elige a quién…"
-                />
-              )}
-            </Field>
-          </Anchored>
+          {lockedProviderId === null ? (
+            <Anchored field="providerIds">
+              <fieldset
+                style={{ border: 0, margin: 0, padding: 0 }}
+                aria-describedby={
+                  submitted && errorFor(errors, "providerIds", submitted) ? "error-profesionales" : undefined
+                }
+              >
+                <legend className="ui-label" style={{ marginBottom: "0.375rem" }}>
+                  ¿Quiénes?
+                </legend>
+                <div className={styles.choices}>
+                  {/* "Todas" marca a cada una, no cierra el estudio: sigue
+                      siendo una ausencia por profesional, que se puede quitar
+                      de a una el día que alguien sí venga. */}
+                  {providers.length > 1 ? (
+                    <label className={styles.choice}>
+                      <input
+                        type="checkbox"
+                        checked={allPicked}
+                        onChange={(e) =>
+                          set("providerIds", e.target.checked ? providers.map((p) => p.id) : [])
+                        }
+                      />
+                      <span className={styles.choiceText}>
+                        <span className={styles.choiceTitle}>Todas</span>
+                      </span>
+                    </label>
+                  ) : null}
+                  {providers.map((provider) => (
+                    <label key={provider.id} className={styles.choice}>
+                      <input
+                        type="checkbox"
+                        checked={values.providerIds.includes(provider.id)}
+                        onChange={(e) => toggleProvider(provider.id, e.target.checked)}
+                      />
+                      <span className={styles.choiceText}>
+                        <span className={styles.choiceTitle}>{provider.name}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+                {submitted && errorFor(errors, "providerIds", submitted) ? (
+                  <p id="error-profesionales" className="ui-error" role="alert">
+                    {errorFor(errors, "providerIds", submitted)}
+                  </p>
+                ) : null}
+              </fieldset>
+            </Anchored>
+          ) : null}
 
           <fieldset style={{ border: 0, margin: 0, padding: 0 }}>
             <legend className="ui-label" style={{ marginBottom: "0.375rem" }}>
@@ -274,7 +329,7 @@ export function BlockForm({
 
       <div className={styles.formRow}>
         <Button type="submit" variant="primary" loading={saving} block>
-          Bloquear
+          {editing ? "Guardar cambios" : "Bloquear"}
         </Button>
         <Button variant="ghost" onClick={onCancel} block>
           Cancelar
