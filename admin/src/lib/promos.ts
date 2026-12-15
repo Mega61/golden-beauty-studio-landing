@@ -1,6 +1,7 @@
 import { COMBO_COMPOSITION } from "@/data/combo-composition";
 import { FIRST_VISIT_PERCENT, PROMO_RULES } from "@/data/promo-rules";
 import type { EaLocalDate } from "@/lib/ea/datetime";
+import { LOYALTY_REWARD_SLUG } from "@/lib/loyalty-reward";
 
 /**
  * **Qué promo le toca a una visita.** Una sola función, pura, que usan la
@@ -13,6 +14,8 @@ import type { EaLocalDate } from "@/lib/ea/datetime";
  *   `regularId` hecho ese día de la semana cuesta `promoCOP`.
  * - **Primera visita**: `FIRST_VISIT_PERCENT` sobre los servicios — nunca
  *   sobre los adicionales — de quien no tiene ninguna visita atendida antes.
+ * - **Premio de la tarjeta de sellos** (2026-12-15, `lib/loyalty-reward.ts`):
+ *   su porcentaje sobre los servicios, como el de primera visita.
  * - **No se acumulan**: gana el descuento mayor. En un empate gana la promo
  *   del día, que es la que la clienta vio en el afiche.
  *
@@ -41,7 +44,7 @@ export type PromoLineInput = {
   kind: "servicio" | "adicional";
 };
 
-export type PromoKind = "dia" | "primera_visita";
+export type PromoKind = "dia" | "primera_visita" | "premio";
 
 export type PromoQuote = {
   kind: PromoKind;
@@ -61,6 +64,11 @@ export type PromoInput = {
   date: EaLocalDate;
   /** `true` = sin ninguna visita atendida antes de esta (EA ∪ Agenda Pro). */
   isFirstVisit: boolean;
+  /**
+   * El porcentaje del premio de la tarjeta de sellos que la clienta trae a esta
+   * cuenta (15 = 15 %). Ausente o `null` = ninguno.
+   */
+  loyaltyRewardPercent?: number | null;
 };
 
 const LABELS: Record<string, string> = {
@@ -138,21 +146,50 @@ function roundCOP(value: number): number {
   return Math.round(value / 100) * 100;
 }
 
-function firstVisitQuote(lines: readonly PromoLineInput[]): PromoQuote | null {
+/** Un porcentaje sobre los servicios, nunca sobre los adicionales. */
+function percentQuote(
+  lines: readonly PromoLineInput[],
+  percent: number,
+  head: Pick<PromoQuote, "kind" | "slug" | "label">,
+): PromoQuote | null {
   const perLine = lines
     .filter((l) => l.kind === "servicio" && l.listPrice > 0)
-    .map((l) => ({ key: l.key, discount: roundCOP((l.listPrice * FIRST_VISIT_PERCENT) / 100) }))
+    .map((l) => ({ key: l.key, discount: roundCOP((l.listPrice * percent) / 100) }))
     .filter((l) => l.discount > 0);
   const discount = perLine.reduce((sum, l) => sum + l.discount, 0);
   if (discount <= 0) return null;
-  return { kind: "primera_visita", slug: "primera-visita", label: LABELS["primera-visita"], discount, perLine };
+  return { ...head, discount, perLine };
+}
+
+function firstVisitQuote(lines: readonly PromoLineInput[]): PromoQuote | null {
+  return percentQuote(lines, FIRST_VISIT_PERCENT, {
+    kind: "primera_visita",
+    slug: "primera-visita",
+    label: LABELS["primera-visita"],
+  });
+}
+
+function loyaltyQuote(lines: readonly PromoLineInput[], percent: number): PromoQuote | null {
+  return percentQuote(lines, percent, {
+    kind: "premio",
+    slug: LOYALTY_REWARD_SLUG,
+    label: `Premio tarjeta ${percent}%`,
+  });
 }
 
 /** La promo que le corresponde a esta visita, o `null` si no aplica ninguna. */
 export function bestPromo(input: PromoInput): PromoQuote | null {
-  const day = dayQuote(input.lines, weekdayOf(input.date));
-  const first = input.isFirstVisit ? firstVisitQuote(input.lines) : null;
-  if (day === null) return first;
-  if (first === null) return day;
-  return first.discount > day.discount ? first : day;
+  const percent = input.loyaltyRewardPercent ?? null;
+  // En orden de preferencia en un empate: la del día (la del afiche), el
+  // premio, la primera visita.
+  const candidates = [
+    dayQuote(input.lines, weekdayOf(input.date)),
+    percent !== null && percent > 0 ? loyaltyQuote(input.lines, percent) : null,
+    input.isFirstVisit ? firstVisitQuote(input.lines) : null,
+  ];
+  let best: PromoQuote | null = null;
+  for (const quote of candidates) {
+    if (quote !== null && (best === null || quote.discount > best.discount)) best = quote;
+  }
+  return best;
 }

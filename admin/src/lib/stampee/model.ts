@@ -34,6 +34,8 @@ export type StampeeTransaction = {
   amount: number;
   /** Milisegundos. Llega como número o como texto según la versión de la API. */
   timestamp: number | string;
+  /** `YYYY-MM-DD`: el día de la visita (no el de la escritura, que es de noche). */
+  date?: string | null;
 };
 
 export type StampeeCardRaw = {
@@ -101,6 +103,10 @@ export type LoyaltyCard = {
   lastVisitAt: string | null;
   /** ISO o `YYYY-MM-DD`. Cuándo se aplicó el premio. */
   redeemedAt: string | null;
+  /** `YYYY-MM-DD` del último sello por visita, según el día de la visita. */
+  lastVisitDay?: string | null;
+  /** `YYYY-MM-DD` del día en que se aplicó el premio. */
+  redeemedDay?: string | null;
 };
 
 export type LoyaltyClient = {
@@ -182,6 +188,8 @@ export function summarizeCard(
   let issuedAt: number | null = null;
   let lastVisitAt: number | null = null;
   let redeemedAt: number | null = null;
+  let lastVisitDay: string | null = null;
+  let redeemedDay: string | null = null;
   for (const tx of card.history ?? []) {
     const ts = Number(tx.timestamp);
     if (!Number.isFinite(ts)) continue;
@@ -193,6 +201,11 @@ export function summarizeCard(
       lastVisitAt = ts;
     if (tx.type === "redeem" && (redeemedAt === null || ts > redeemedAt))
       redeemedAt = ts;
+    const day = txDay(tx, ts);
+    if (tx.type === "stamp_add" && (lastVisitDay === null || day > lastVisitDay))
+      lastVisitDay = day;
+    if (tx.type === "redeem" && (redeemedDay === null || day > redeemedDay))
+      redeemedDay = day;
     if (tx.type === "gift") winBack += tx.amount;
   }
 
@@ -223,7 +236,20 @@ export function summarizeCard(
         : card.status === "Redeemed"
           ? (card.completedDate ?? null)
           : null,
+    lastVisitDay,
+    redeemedDay:
+      redeemedDay ?? (card.status === "Redeemed" ? (card.completedDate ?? "").slice(0, 10) || null : null),
   };
+}
+
+/**
+ * El día de un movimiento: el `date` que trae Stampee (el día de la visita) o,
+ * sin él, el día en Bogotá de su hora. Los sellos se escriben de noche, a veces
+ * pasada la medianoche: la hora sola diría el día siguiente.
+ */
+function txDay(tx: StampeeTransaction, ts: number): string {
+  if (typeof tx.date === "string" && /^\d{4}-\d{2}-\d{2}/.test(tx.date)) return tx.date.slice(0, 10);
+  return new Date(ts - 5 * 3_600_000).toISOString().slice(0, 10);
 }
 
 const STAGE_ORDER: Record<LoyaltyStage, number> = {

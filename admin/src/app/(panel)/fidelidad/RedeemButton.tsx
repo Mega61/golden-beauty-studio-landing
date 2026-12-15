@@ -33,7 +33,8 @@ export function RedeemButton({
       title: `¿Aplicar el premio de ${customerName}?`,
       body:
         `${rewardName ? `${rewardName}. ` : ""}La tarjeta queda cerrada en Stampee y no se puede volver a usar. ` +
-        "El descuento se pone al cerrar la cuenta, como siempre.",
+        "Si el premio es un descuento, se pone solo en la cuenta de su próxima cita. " +
+        "Si la clienta viene hoy, no hace falta apretar esto: al cobrar se aplica y se cierra la tarjeta.",
       confirmLabel: "Aplicar premio",
     });
     if (!ok) return;

@@ -23,6 +23,7 @@ import type {
   VarianceReasonCode,
 } from "@/db/types";
 import type { GiftCardQuote } from "@/lib/gift-cards";
+import type { LoyaltyRewardQuote } from "@/lib/loyalty-reward";
 import type { TicketPayment } from "@/lib/ticket";
 
 /**
@@ -118,6 +119,12 @@ export type TodayAppointment = {
    */
   loyalty?: { stage: "lista" | "cerca"; remaining: number; rewardName: string };
   /**
+   * El premio de la tarjeta de sellos que le toca a esta cita
+   * (`pendingLoyaltyReward()`): la cuenta lo trae puesto como una promo más.
+   * Ausente = ninguno, o Stampee no respondió a tiempo.
+   */
+  loyaltyReward?: LoyaltyRewardQuote;
+  /**
    * La tarjeta de sellos, una vez cerrada la cuenta (`hoyCardShare()` en
    * `lib/stampee/card-share.ts`): `enviar` = tiene tarjeta y nadie se la ha
    * mandado; `manana` = todavía no tiene, el CRM la crea esta noche. Ausente =
@@ -195,6 +202,11 @@ export type CloseTicketInput = {
    * descuento. Ausente o `null` = ninguna (y si la cuenta tenía una, se libera).
    */
   giftCardCode?: string | null;
+  /**
+   * La tarjeta de sellos cuyo premio trae la cuenta (id de Stampee). **Solo el
+   * id**: el servidor la lee de Stampee y decide si el premio sigue en pie.
+   */
+  loyaltyCardId?: string | null;
   /** Rastro del intento, para la bitácora. Ver `draft-store.ts`. */
   clientRequestId: string;
 };

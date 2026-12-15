@@ -154,6 +154,8 @@ export function TodayList({
                 0,
                 MAX_ADDITIONAL_SERVICES,
               ),
+              // El premio de la tarjeta entra solo, como la promo del día.
+              loyaltyCardId: appointment.loyaltyReward?.cardId ?? null,
             }
           : guardado;
 
@@ -299,6 +301,7 @@ export function TodayList({
             bookedSnapshot: current.finance.snapshot,
             promoDate: promoDateOf(current.start),
             deposit: current.deposit ?? 0,
+            loyaltyReward: current.loyaltyReward ?? null,
           }}
           combos={combos}
           firstVisitStatus={firstVisit?.id === current.eaAppointmentId ? firstVisit.status : null}
