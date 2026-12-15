@@ -906,14 +906,14 @@ export function AgendaClient({
             <Button
               size="sm"
               icon="candado"
-              aria-label="Bloquear o abrir horario"
+              aria-label="Bloquear"
               disabled={readOnly}
               onClick={() => {
                 setFormError(null);
                 setPanel({ kind: "block", date: dates[0], providerId: ownProviderId });
               }}
             >
-              <span className="ui-text-wide">Bloqueos y horarios</span>
+              <span className="ui-text-wide">Bloquear</span>
             </Button>
             <span className="ui-only-wide">
               <Button
