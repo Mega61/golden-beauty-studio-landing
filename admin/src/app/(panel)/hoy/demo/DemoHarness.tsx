@@ -10,6 +10,8 @@ import {
   type CloseTicketResult,
   type TicketDraft,
 } from "@/components/ticket";
+import type { AdventLookupResult } from "@/components/ticket";
+import { normalizeAdventCode } from "@/lib/stampee/advent-coupons";
 import { TodayList } from "../TodayList";
 import { CATALOGO_DEMO, CITAS_DEMO } from "./fixtures";
 
@@ -187,7 +189,38 @@ export function DemoHarness() {
         canFixAfterClose={false}
         readOnly={false}
         action={action}
+        adventLookup={adventDemo}
       />
     </div>
   );
+}
+
+/**
+ * Regalos de Adviento de mentira: `GB-X7K2` es el combo a $85.000 (día 10),
+ * `GB-PR2S` el press-on a $80.000 (día 2) y `GB-USAD` uno ya usado.
+ */
+async function adventDemo(_id: number, raw: string): Promise<AdventLookupResult> {
+  await new Promise((r) => setTimeout(r, 400));
+  const code = normalizeAdventCode(raw);
+  const base = { validFrom: "2026-12-02", validTo: "2027-01-31", customerName: "Laura Gómez", subtitle: "" };
+  if (code === "GB-X7K2") {
+    return {
+      ok: true,
+      quote: {
+        ...base,
+        code,
+        dayLabel: 10,
+        title: "Combo manos + pies semi a $85.000",
+        terms: ["Combo semipermanente manos + pies a $85.000 (precio regular $100.000).", "De lunes a jueves, del 10 de diciembre al 31 de enero."],
+      },
+    };
+  }
+  if (code === "GB-PR2S") {
+    return {
+      ok: true,
+      quote: { ...base, code, dayLabel: 2, title: "Press-on a $80.000 cualquier día", terms: ["Montaje press-on a $80.000."] },
+    };
+  }
+  if (code === "GB-USAD") return { ok: false, message: "Este regalo ya se usó el 10 dic." };
+  return { ok: false, message: `No hay ningún regalo de Adviento con el código ${code ?? raw}.` };
 }

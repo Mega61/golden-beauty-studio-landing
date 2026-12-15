@@ -120,25 +120,35 @@ export function dayPromosFor(pricingId: string | null): { slug: string; label: s
 
 function dayQuote(lines: readonly PromoLineInput[], weekday: number): PromoQuote | null {
   let best: PromoQuote | null = null;
-  for (const [slug, rule] of Object.entries(PROMO_RULES)) {
-    if (rule.weekday !== weekday) continue;
-    const perLine: { key: string; discount: number }[] = [];
-    for (const line of lines) {
-      if (line.kind !== "servicio" || line.pricingId === null) continue;
-      const promoCOP = promoPriceOf(line.pricingId, rule);
-      if (promoCOP === null) continue;
-      // Un precio de lista ya por debajo de la promo (p. ej. editado en EA, o un
-      // combo que ya sale más barato que sus mitades rebajadas) no genera un
-      // descuento negativo: simplemente no aplica.
-      const discount = line.listPrice - promoCOP;
-      if (discount > 0) perLine.push({ key: line.key, discount });
-    }
-    const discount = perLine.reduce((sum, l) => sum + l.discount, 0);
-    if (discount > 0 && (best === null || discount > best.discount)) {
-      best = { kind: "dia", slug, label: LABELS[slug] ?? slug, discount, perLine };
-    }
+  for (const slug of Object.keys(PROMO_RULES)) {
+    if (PROMO_RULES[slug as keyof typeof PROMO_RULES].weekday !== weekday) continue;
+    const quote = ruleQuote(lines, slug as keyof typeof PROMO_RULES);
+    if (quote !== null && (best === null || quote.discount > best.discount)) best = quote;
   }
   return best;
+}
+
+/**
+ * Lo que descuenta **una** promo del día sobre estos renglones, sin mirar el
+ * día de la semana. La usa el calendario de Adviento ("el precio de Sábado de
+ * press-on, el día que quieras"); `dayQuote()` la usa con el día de la cita.
+ */
+export function ruleQuote(lines: readonly PromoLineInput[], slug: keyof typeof PROMO_RULES): PromoQuote | null {
+  const rule = PROMO_RULES[slug];
+  const perLine: { key: string; discount: number }[] = [];
+  for (const line of lines) {
+    if (line.kind !== "servicio" || line.pricingId === null) continue;
+    const promoCOP = promoPriceOf(line.pricingId, rule);
+    if (promoCOP === null) continue;
+    // Un precio de lista ya por debajo de la promo (p. ej. editado en EA, o un
+    // combo que ya sale más barato que sus mitades rebajadas) no genera un
+    // descuento negativo: simplemente no aplica.
+    const discount = line.listPrice - promoCOP;
+    if (discount > 0) perLine.push({ key: line.key, discount });
+  }
+  const discount = perLine.reduce((sum, l) => sum + l.discount, 0);
+  if (discount <= 0) return null;
+  return { kind: "dia", slug, label: LABELS[slug] ?? slug, discount, perLine };
 }
 
 /** Redondeo a la centena, como se cobra en el estudio ($5.500, no $5.537). */
@@ -146,17 +156,24 @@ function roundCOP(value: number): number {
   return Math.round(value / 100) * 100;
 }
 
-/** Un porcentaje sobre los servicios, nunca sobre los adicionales. */
+/** Un porcentaje sobre los servicios —nunca sobre los adicionales—, renglón por renglón. */
+export function servicesPercentDiscount(
+  lines: readonly PromoLineInput[],
+  percent: number,
+): { discount: number; perLine: { key: string; discount: number }[] } {
+  const perLine = lines
+    .filter((l) => l.kind === "servicio" && l.listPrice > 0)
+    .map((l) => ({ key: l.key, discount: roundCOP((l.listPrice * percent) / 100) }))
+    .filter((l) => l.discount > 0);
+  return { discount: perLine.reduce((sum, l) => sum + l.discount, 0), perLine };
+}
+
 function percentQuote(
   lines: readonly PromoLineInput[],
   percent: number,
   head: Pick<PromoQuote, "kind" | "slug" | "label">,
 ): PromoQuote | null {
-  const perLine = lines
-    .filter((l) => l.kind === "servicio" && l.listPrice > 0)
-    .map((l) => ({ key: l.key, discount: roundCOP((l.listPrice * percent) / 100) }))
-    .filter((l) => l.discount > 0);
-  const discount = perLine.reduce((sum, l) => sum + l.discount, 0);
+  const { discount, perLine } = servicesPercentDiscount(lines, percent);
   if (discount <= 0) return null;
   return { ...head, discount, perLine };
 }

@@ -93,6 +93,8 @@ export type {
   CloseTicketInput,
   CloseTicketResult,
   FirstVisitCheck,
+  AdventLookup,
+  AdventLookupResult,
   GiftCardLookup,
   GiftCardLookupResult,
   FirstVisitStatus,

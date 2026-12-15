@@ -39,6 +39,7 @@ import {
 import type {
   CloseTicketInput,
   CloseTicketResult,
+  AdventLookupResult,
   GiftCardLookupResult,
 } from "@/components/ticket/types";
 import type { AccountPaymentMethod, PaymentMethod } from "@/db/types";
@@ -60,7 +61,10 @@ import {
   invalidateLoyalty,
   loadLoyalty,
   redeemCard,
+  listAdventRewards,
+  redeemAdventReward,
   redeemGiftCard,
+  unredeemAdventReward,
   unredeemGiftCard,
   type GiftCardDto,
 } from "@/lib/stampee/client";
@@ -71,6 +75,14 @@ import {
   rewardPercent,
   type LoyaltyRewardQuote,
 } from "@/lib/loyalty-reward";
+import type { StudioAdventReward } from "@/lib/stampee/advent";
+import {
+  adventCodeFromReason,
+  checkAdventCoupon,
+  normalizeAdventCode,
+  type AdventCouponCheck,
+  type AdventCouponQuote,
+} from "@/lib/stampee/advent-coupons";
 import { marcarCompletadaAlCerrar } from "./attendance";
 import { loadCatalogForClose } from "./catalog-server";
 import { detectFirstVisit, type FirstVisitStatus } from "./first-visit";
@@ -179,6 +191,17 @@ import { detectFirstVisit, type FirstVisitStatus } from "./first-visit";
  * libera (`unredeem`) también antes, y vuelve a redimirse si la escritura
  * falla. La cuenta guarda el código en `gift_card_code` para poder hacerlo.
  *
+ * ## Regalo de Adviento
+ *
+ * Igual que la tarjeta promocional: la hoja manda solo el código (`adventCode`,
+ * escaneado del QR de la clienta). Acá se lee fresco de Stampee y se valida
+ * (`checkAdventCoupon()`); el descuento lo calcula `resolveDiscount()` con la
+ * regla de su puerta y compite con la promo y la tarjeta (gana el mayor). Si
+ * gana, se marca usado en Stampee **antes** de escribir, con la cuenta como
+ * referencia, y se deshace si la escritura falla. El código queda en el texto
+ * del motivo (`adviento GB-XXXX · día N`): de ahí se relee para liberarlo si la
+ * cuenta se corrige y deja de usarlo.
+ *
  * ## Adelanto
  *
  * Lo que la clienta pagó antes de la cita (`appointment_deposit`, migración
@@ -229,6 +252,8 @@ const InputSchema = z.object({
   giftCardCode: z.string().max(40).nullable().optional(),
   // Solo el id. Ausente o `null` = sin premio de la tarjeta de sellos.
   loyaltyCardId: z.string().max(64).nullable().optional(),
+  // Solo el código. Ausente o `null` = sin regalo (y el que tuviera, se libera).
+  adventCode: z.string().max(20).nullable().optional(),
   clientRequestId: z.string().max(64),
 });
 
@@ -261,6 +286,14 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
   }
   if (houseCourtesy && giftCode !== null) {
     return rechazo("Una cortesía de la casa no usa tarjeta regalo: quita una de las dos.");
+  }
+  const rawAdventCode = (data.adventCode ?? "").trim();
+  const adventCode = rawAdventCode === "" ? null : normalizeAdventCode(rawAdventCode);
+  if (rawAdventCode !== "" && adventCode === null) {
+    return rechazo("El código del regalo de Adviento no es válido. Es GB- y cuatro letras o números.");
+  }
+  if (houseCourtesy && adventCode !== null) {
+    return rechazo("Una cortesía de la casa no usa regalos de Adviento: quita uno de los dos.");
   }
 
   let session;
@@ -405,6 +438,7 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
     firstVisit: data.firstVisit === true,
     giftCardCode: giftCode,
     loyaltyCardId: data.loyaltyCardId ?? null,
+    adventCode,
     updatedAt: Date.now(),
   };
 
@@ -440,6 +474,19 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
     loyaltyReward = lookup.reward;
   }
 
+  // --- El regalo de Adviento, fresco de Stampee ---------------------------
+  const previousAdvent =
+    existing.variance_reason_code === "promo" ? adventCodeFromReason(existing.variance_reason) : null;
+  let adventReward: StudioAdventReward | null = null;
+  let adventQuote: AdventCouponQuote | null = null;
+  if (adventCode !== null) {
+    const lookup = await loadAdventFor(appointment, adventCode, previousAdvent === adventCode);
+    if (lookup.kind === "later") return masTarde(lookup.message);
+    if (!lookup.check.ok) return rechazo(lookup.check.message);
+    adventReward = lookup.reward;
+    adventQuote = lookup.check.quote;
+  }
+
   const pricing: TicketPricing = {
     bookedServiceId: existing.booked_service_id,
     bookedSnapshot: existing.service_price_snapshot,
@@ -448,6 +495,7 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
     promoDate: promoDateOf(appointment.start),
     giftCard: giftQuote,
     loyaltyReward,
+    advent: adventQuote,
   };
 
   const { items } = draftToItems(draft, catalog, pricing);
@@ -642,7 +690,7 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
       ? resolved.varianceReason
       : resolved?.promo
       ? promoReasonText(resolved.promo.slug, firstVisitCheck)
-      : resolved?.giftCard
+      : resolved?.giftCard || resolved?.advent
         ? resolved.varianceReason
         : data.varianceReason;
 
@@ -782,6 +830,50 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
     releasedPrevious = released.ok;
   }
 
+  // --- El regalo de Adviento, en Stampee, antes de escribir -----------------
+  const usedAdvent = resolved?.advent ?? null;
+  const adventRef = giftCardRedeemRef(data.eaAppointmentId);
+  const actorName = session.name || session.email;
+  let adventRedeemedNow = false;
+  let adventReleased = false;
+
+  // Deshace lo de Stampee si algo de aquí en adelante falla. Mejor esfuerzo.
+  const undoStampee = async () => {
+    if (redeemedNow && usedGift !== null) await compensateRedeem(usedGift.code, redeemRef);
+    if (adventRedeemedNow && usedAdvent !== null) {
+      const undone = await unredeemAdventReward(usedAdvent.code, { actorName });
+      if (!undone.ok) console.error("[hoy] el regalo de Adviento quedó usado sin la cuenta", usedAdvent.code);
+    }
+    if (adventReleased && previousAdvent !== null) {
+      const again = await redeemAdventReward(previousAdvent, { actorName, ticketRef: adventRef });
+      if (!again.ok) console.error("[hoy] el regalo de Adviento anterior quedó libre sin la cuenta", previousAdvent);
+    }
+  };
+
+  if (usedAdvent !== null && adventReward?.status !== "redeemed") {
+    const redeemed = await redeemAdventReward(usedAdvent.code, { actorName, ticketRef: adventRef });
+    if (!redeemed.ok) {
+      console.error("[hoy] Stampee no marcó el regalo de Adviento", usedAdvent.code, redeemed.code, redeemed.message);
+      await undoStampee();
+      const definitivo = redeemed.status !== null && redeemed.status >= 400 && redeemed.status < 500 &&
+        redeemed.status !== 401 && redeemed.status !== 403 && redeemed.status !== 429;
+      return definitivo
+        ? rechazo(redeemed.message)
+        : masTarde("Stampee no respondió para el regalo de Adviento. Se reintenta solo.");
+    }
+    adventRedeemedNow = !redeemed.alreadyRedeemed;
+  }
+
+  if (previousAdvent !== null && previousAdvent !== (usedAdvent?.code ?? null)) {
+    const released = await unredeemAdventReward(previousAdvent, { actorName });
+    if (!released.ok) {
+      console.error("[hoy] Stampee no liberó el regalo de Adviento anterior", previousAdvent, released.message);
+      await undoStampee();
+      return masTarde("Stampee no liberó el regalo de Adviento anterior. Se reintenta solo.");
+    }
+    adventReleased = true;
+  }
+
   try {
     await db.transaction().execute(async (trx) => {
       const tx = repositories(trx);
@@ -835,6 +927,7 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
         after: {
           ...patch,
           giftCard: usedGift,
+          advent: usedAdvent,
           // Lo disponible en adelantos al cerrar; el pago `abono` va en `payments`.
           deposit,
           clientRequestId: data.clientRequestId,
@@ -878,7 +971,7 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
     // La cuenta no quedó: la tarjeta tampoco. Se deshace lo que se hizo en
     // Stampee, en el orden inverso. Mejor esfuerzo: el reintento de la cola
     // vuelve a pasar por acá con la misma llave, que es idempotente.
-    if (redeemedNow && usedGift !== null) await compensateRedeem(usedGift.code, redeemRef);
+    await undoStampee();
     if (releasedPrevious && previousCode !== null) {
       const again = await redeemGiftCard(previousCode, {
         externalRef: redeemRef,
@@ -1106,6 +1199,65 @@ export async function consultarTarjetaRegalo(
     if (error instanceof ForbiddenError) return { ok: false, message: "Esta cita no es tuya." };
     console.error("[hoy] no se pudo revisar la tarjeta regalo", error);
     return { ok: false, message: "No se pudo revisar la tarjeta. Intenta de nuevo en un momento." };
+  }
+}
+
+// ── Regalo de Adviento ──────────────────────────────────────────────────────
+
+type AdventLookup =
+  | { kind: "later"; message: string }
+  | { kind: "checked"; reward: StudioAdventReward | null; check: AdventCouponCheck };
+
+/** Lee el regalo fresco de Stampee y lo valida contra el día de esta cita. */
+async function loadAdventFor(
+  appointment: { start: EaLocalDateTime },
+  code: string,
+  usedByThisAccount: boolean,
+): Promise<AdventLookup> {
+  const listed = await listAdventRewards({ status: "all" });
+  if (!listed.ok) {
+    console.error("[hoy] no se pudo leer el regalo de Adviento", code, listed.message);
+    return { kind: "later", message: "Stampee no respondió para revisar el regalo de Adviento. Se reintenta solo." };
+  }
+  const reward = listed.rewards.find((r) => r.code === code) ?? null;
+  const date = promoDateOf(appointment.start) ?? promoDateOf(instantToEaLocal(new Date()));
+  if (date === null) return { kind: "later", message: "No se sabe el día de la cita. Se reintenta solo." };
+  return { kind: "checked", reward, check: checkAdventCoupon(reward, { code, date, usedByThisAccount }) };
+}
+
+/**
+ * **Leer un regalo de Adviento** desde la hoja (el QR escaneado o el código
+ * escrito): el regalo listo para aplicarse, o por qué no. Solo lectura: no lo
+ * marca usado (eso pasa al guardar la cuenta). Nunca lanza.
+ */
+export async function consultarRegaloAdviento(
+  eaAppointmentId: number,
+  rawCode: string,
+): Promise<AdventLookupResult> {
+  if (!Number.isSafeInteger(eaAppointmentId) || eaAppointmentId <= 0) {
+    return { ok: false, message: "La cita no es válida." };
+  }
+  const code = normalizeAdventCode(rawCode);
+  if (code === null) {
+    return { ok: false, message: "Ese código no es de un regalo de Adviento. Es GB- y cuatro letras o números." };
+  }
+  try {
+    await requireCapability("cuenta:cerrar-propia");
+    const ea = createEaClient();
+    const appointment = await ea.appointments.get(eaAppointmentId);
+    await requireOwnProvider(appointment.providerId);
+
+    const finance = await repositories(getDb()).appointmentFinance.findByEaAppointmentId(eaAppointmentId);
+    const previous =
+      finance && finance.variance_reason_code === "promo" ? adventCodeFromReason(finance.variance_reason) : null;
+    const lookup = await loadAdventFor(appointment, code, previous === code);
+    if (lookup.kind === "later") return { ok: false, message: lookup.message };
+    return lookup.check;
+  } catch (error) {
+    unstable_rethrow(error);
+    if (error instanceof ForbiddenError) return { ok: false, message: "Esta cita no es tuya." };
+    console.error("[hoy] no se pudo revisar el regalo de Adviento", error);
+    return { ok: false, message: "No se pudo revisar el regalo. Intenta de nuevo en un momento." };
   }
 }
 

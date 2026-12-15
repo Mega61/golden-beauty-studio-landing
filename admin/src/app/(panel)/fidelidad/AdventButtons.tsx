@@ -34,7 +34,7 @@ export function AdventRedeemButton({
       title: `¿Marcar como usado el regalo de ${customerName}?`,
       body:
         `${title} (${code}). Queda usado en Stampee y no se puede volver a usar. ` +
-        `El descuento se pone al cerrar la cuenta: motivo promo, nota «${note}».`,
+        `El descuento se pone al cerrar la cuenta con «Escanear regalo» (${note}).`,
       confirmLabel: "Marcar usado",
     });
     if (!ok) return;

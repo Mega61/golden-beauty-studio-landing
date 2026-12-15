@@ -172,6 +172,7 @@ export function useTicketOutbox({
       firstVisit: p.draft.firstVisit,
       giftCardCode: p.draft.giftCardCode ?? null,
       loyaltyCardId: p.draft.loyaltyCardId ?? null,
+      adventCode: p.draft.adventCode ?? null,
       clientRequestId: p.clientRequestId,
     });
     if (result.ok) savedRef.current?.(result);

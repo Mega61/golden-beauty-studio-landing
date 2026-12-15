@@ -22,6 +22,7 @@ import type { PromoQuote } from "@/lib/promos";
 import { depositExcess, depositPayment } from "@/lib/deposits";
 import { giftCardPayment, normalizeGiftCode, type GiftCardQuote } from "@/lib/gift-cards";
 import type { TicketPayment } from "@/lib/ticket";
+import { AdventBlock } from "./AdventBlock";
 import { ExtrasChips } from "./ExtrasChips";
 import { CambioTag, ServicePicker } from "./ServicePicker";
 import { findService, type CatalogService, type TicketCatalog } from "./catalog";
@@ -44,6 +45,8 @@ import {
 import type { PendingTicket } from "./draft-store";
 import type {
   FirstVisitStatus,
+  AdventLookup,
+  AdventLookupResult,
   GiftCardLookup,
   GiftCardLookupResult,
   TodayAppointment,
@@ -107,6 +110,7 @@ export function TicketSheet({
   combos = [],
   firstVisitStatus = null,
   giftCardLookup,
+  adventLookup,
   onDraftChange,
   onClose,
   onSave,
@@ -144,6 +148,11 @@ export function TicketSheet({
    * esto, la hoja no ofrece tarjeta regalo.
    */
   giftCardLookup?: GiftCardLookup;
+  /**
+   * Leer un regalo de Adviento en Stampee (`consultarRegaloAdviento`). Sin
+   * esto, la hoja no ofrece "Escanear regalo".
+   */
+  adventLookup?: AdventLookup;
   onDraftChange: (next: TicketDraft) => void;
   onClose: () => void;
   onSave: () => void;
@@ -175,9 +184,29 @@ export function TicketSheet({
     };
   }, [giftCode, giftLeido, giftCardLookup, appointment.eaAppointmentId]);
 
+  // El regalo de Adviento, igual que la tarjeta: leído con su código.
+  const [advent, setAdvent] = useState<{ code: string; result: AdventLookupResult } | null>(null);
+  const adventCode = draft.adventCode ?? null;
+  const adventResult = advent !== null && advent.code === adventCode ? advent.result : null;
+  const adventQuote = adventResult?.ok === true ? adventResult.quote : null;
+  const adventPendiente = adventCode !== null && adventResult === null;
+  const adventLeido = advent !== null && advent.code === adventCode;
+  useEffect(() => {
+    if (adventCode === null || adventLookup === undefined || adventLeido) return;
+    let vigente = true;
+    adventLookup(appointment.eaAppointmentId, adventCode)
+      .catch((): AdventLookupResult => ({ ok: false, message: "No se pudo revisar el regalo. Intenta de nuevo." }))
+      .then((result) => {
+        if (vigente) setAdvent({ code: adventCode, result });
+      });
+    return () => {
+      vigente = false;
+    };
+  }, [adventCode, adventLeido, adventLookup, appointment.eaAppointmentId]);
+
   const pricingConTarjeta = useMemo(
-    () => ({ ...pricing, giftCard: giftQuote }),
-    [pricing, giftQuote],
+    () => ({ ...pricing, giftCard: giftQuote, advent: adventQuote }),
+    [pricing, giftQuote, adventQuote],
   );
 
   const pricingResult = useMemo(
@@ -220,7 +249,9 @@ export function TicketSheet({
     canCharge && !cortesia && (resto > 0 || soloPropina) && draft.payments.length === 0;
   // Un código sin revisar, o que Stampee rechazó, no se guarda: el servidor lo
   // rechazaría igual, y es mejor decirlo antes.
-  const tarjetaPendiente = giftCode !== null && !cortesia && (giftPendiente || giftResult?.ok === false);
+  const tarjetaPendiente =
+    (giftCode !== null && !cortesia && (giftPendiente || giftResult?.ok === false)) ||
+    (adventCode !== null && !cortesia && (adventPendiente || adventResult?.ok === false));
   const puedeGuardar =
     !bloqueado &&
     pricingResult.errors.length === 0 &&
@@ -448,6 +479,24 @@ export function TicketSheet({
                   }}
                   onLookup={(code) => giftCardLookup(appointment.eaAppointmentId, code)}
                   onRemove={() => patch({ giftCardCode: null })}
+                />
+              ) : null}
+
+              {adventLookup !== undefined ? (
+                <AdventBlock
+                  code={adventCode}
+                  pendiente={adventPendiente}
+                  result={adventResult}
+                  applied={pricingResult.advent}
+                  note={pricingResult.adventNote}
+                  disabled={bloqueado}
+                  onApply={(code, result) => {
+                    setAdvent({ code, result });
+                    patch({ adventCode: code });
+                  }}
+                  onLookup={(code) => adventLookup(appointment.eaAppointmentId, code)}
+                  onRemove={() => patch({ adventCode: null })}
+                  onGiftCardCode={giftCardLookup === undefined ? undefined : (code) => patch({ giftCardCode: code })}
                 />
               ) : null}
 
