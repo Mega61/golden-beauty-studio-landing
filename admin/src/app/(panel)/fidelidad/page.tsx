@@ -171,8 +171,8 @@ export default async function FidelidadPage({
               <>
                 <p className={styles.lead}>
                   Cupones que las clientas abrieron en su calendario. Toca un nombre para ver sus
-                  regalos. Al cobrarlo: “Marcar usado”, y el descuento va en la cuenta con motivo promo
-                  y la nota “Adviento día N”.
+                  regalos. Al cobrarlo, en la cuenta de Hoy toca “Escanear regalo” y lee el QR de la
+                  clienta: el descuento se pone solo y el regalo queda usado al guardar.
                 </p>
                 {desk.available.length > 0 ? (
                   <AdventByClient

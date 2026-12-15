@@ -24,6 +24,7 @@ import type {
 } from "@/db/types";
 import type { GiftCardQuote } from "@/lib/gift-cards";
 import type { LoyaltyRewardQuote } from "@/lib/loyalty-reward";
+import type { AdventCouponQuote } from "@/lib/stampee/advent-coupons";
 import type { TicketPayment } from "@/lib/ticket";
 
 /**
@@ -207,6 +208,11 @@ export type CloseTicketInput = {
    * id**: el servidor la lee de Stampee y decide si el premio sigue en pie.
    */
   loyaltyCardId?: string | null;
+  /**
+   * El regalo de Adviento escaneado en caja (`GB-XXXX`). Solo el código: el
+   * servidor lo lee de Stampee, calcula el descuento y lo marca usado.
+   */
+  adventCode?: string | null;
   /** Rastro del intento, para la bitácora. Ver `draft-store.ts`. */
   clientRequestId: string;
 };
@@ -262,3 +268,8 @@ export type GiftCardLookupResult =
   | { ok: false; message: string };
 
 export type GiftCardLookup = (eaAppointmentId: number, code: string) => Promise<GiftCardLookupResult>;
+
+/** Lo que contesta la lectura de un regalo de Adviento. La real es `consultarRegaloAdviento`. */
+export type AdventLookupResult = { ok: true; quote: AdventCouponQuote } | { ok: false; message: string };
+
+export type AdventLookup = (eaAppointmentId: number, code: string) => Promise<AdventLookupResult>;

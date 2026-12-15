@@ -46,6 +46,7 @@ import {
 } from "./draft";
 import type { PaymentMethod, VarianceReasonCode } from "@/db/types";
 import { normalizeGiftCode } from "@/lib/gift-cards";
+import { normalizeAdventCode } from "@/lib/stampee/advent-coupons";
 
 /**
  * Lo mínimo de `Storage` que hace falta.
@@ -317,6 +318,7 @@ export function parseDraft(raw: unknown): TicketDraft | null {
     giftCardCode: typeof raw.giftCardCode === "string" ? normalizeGiftCode(raw.giftCardCode) : null,
     loyaltyCardId:
       typeof raw.loyaltyCardId === "string" && raw.loyaltyCardId.length <= 64 ? raw.loyaltyCardId : null,
+    adventCode: typeof raw.adventCode === "string" ? normalizeAdventCode(raw.adventCode) : null,
     updatedAt,
   };
 }

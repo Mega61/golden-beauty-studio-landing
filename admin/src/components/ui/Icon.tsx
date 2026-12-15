@@ -44,7 +44,8 @@ export type IconName =
   | "whatsapp"
   | "llamar"
   | "ajustes"
-  | "salir";
+  | "salir"
+  | "qr";
 
 const PATHS: Record<IconName, React.ReactNode> = {
   // Hoy: el sol sobre el mesón. La pantalla que abre la recepción.
@@ -132,6 +133,15 @@ const PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   "mas-signo": <path d="M12 5v14M5 12h14" />,
+  // QR: tres esquinas y un punto. El regalo de Adviento se escanea.
+  qr: (
+    <>
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="7" height="7" rx="1" />
+      <path d="M14 14h3v3M21 14v.01M14 21h7v-4M17 21v.01" />
+    </>
+  ),
   buscar: (
     <>
       <circle cx="11" cy="11" r="6.2" />

@@ -38,7 +38,13 @@ import {
 import type { Cop, PaymentMethod, VarianceReasonCode } from "@/db/types";
 import { depositPayment } from "@/lib/deposits";
 import { isEaLocalDate, type EaLocalDate } from "@/lib/ea/datetime";
-import { bestPromo, type PromoQuote } from "@/lib/promos";
+import { bestPromo, type PromoLineInput, type PromoQuote } from "@/lib/promos";
+import {
+  adventCodeFromReason,
+  adventCouponDiscount,
+  adventReasonText,
+  type AdventCouponQuote,
+} from "@/lib/stampee/advent-coupons";
 import {
   giftCardDiscount,
   giftCardPayment,
@@ -149,6 +155,13 @@ export type TicketDraft = {
    * sigue `applyPromo`. Ausente o `null` = ninguno.
    */
   loyaltyCardId?: string | null;
+  /**
+   * El código del **regalo de Adviento** escaneado en caja (`GB-XXXX`). Igual
+   * que la tarjeta: cuánto descuenta lo decide `adventCouponDiscount()` sobre
+   * los renglones, y el servidor lo vuelve a leer de Stampee al guardar.
+   * Ausente o `null` = ninguno.
+   */
+  adventCode?: string | null;
   /** Epoch ms de la última tecla. Sirve para ordenar y para depurar. */
   updatedAt: number;
 };
@@ -178,6 +191,8 @@ export type TicketPricing = {
    * de otro código no se aplica.
    */
   giftCard?: GiftCardQuote | null;
+  /** El regalo de Adviento del borrador, ya leído y validado. Mismo criterio que `giftCard`. */
+  advent?: AdventCouponQuote | null;
   /**
    * Lo que la cita tiene en **adelantos** sin devolver (migración `034`), ya
    * leído de la base. Paga lo que alcance después de la tarjeta, como pago
@@ -212,6 +227,14 @@ export function loyaltyRewardOf(draft: TicketDraft, pricing: TicketPricing): Loy
   if (cardId === null || draft.houseCourtesy) return null;
   const reward = pricing.loyaltyReward ?? null;
   return reward !== null && reward.cardId === cardId ? reward : null;
+}
+
+/** El regalo de Adviento del borrador, si la lectura que hay es la de su código. */
+export function adventOf(draft: TicketDraft, pricing: TicketPricing): AdventCouponQuote | null {
+  const code = draft.adventCode ?? null;
+  if (code === null || draft.houseCourtesy) return null;
+  const quote = pricing.advent ?? null;
+  return quote !== null && quote.code === code ? quote : null;
 }
 
 /** El día de una hora de pared de EA (`"2026-10-14 10:00:00"` → `"2026-10-14"`). */
@@ -255,6 +278,7 @@ export function emptyDraft(
     firstVisit: promo.firstVisit ?? false,
     giftCardCode: null,
     loyaltyCardId: null,
+    adventCode: null,
     updatedAt: now,
   };
 }
@@ -343,6 +367,8 @@ export function draftFromFinance(
     ? null
     : (finance.giftCardCode ?? (promo ? giftCodeFromReason(finance.varianceReason) : null));
   const fromGiftCard = giftCardCode !== null && giftCodeFromReason(finance.varianceReason) !== null;
+  // El regalo de Adviento vive solo en el motivo (no tiene columna).
+  const adventCode = promo ? adventCodeFromReason(finance.varianceReason) : null;
 
   return {
     version: DRAFT_VERSION,
@@ -362,6 +388,7 @@ export function draftFromFinance(
     firstVisit: promo && !fromGiftCard && finance.varianceReason.startsWith(FIRST_VISIT_SLUG),
     giftCardCode,
     loyaltyCardId: promo ? loyaltyCardFromReason(finance.varianceReason) : null,
+    adventCode,
     updatedAt: now,
   };
 }
@@ -489,7 +516,8 @@ export function isDirty(draft: TicketDraft, baseline: TicketDraft): boolean {
     draft.applyPromo !== baseline.applyPromo ||
     draft.firstVisit !== baseline.firstVisit ||
     (draft.giftCardCode ?? null) !== (baseline.giftCardCode ?? null) ||
-    (draft.loyaltyCardId ?? null) !== (baseline.loyaltyCardId ?? null)
+    (draft.loyaltyCardId ?? null) !== (baseline.loyaltyCardId ?? null) ||
+    (draft.adventCode ?? null) !== (baseline.adventCode ?? null)
   );
 }
 
@@ -552,7 +580,14 @@ export type DraftPricing = {
   giftCard: AppliedGiftCard | null;
   /** Por qué la tarjeta del borrador **no** se aplicó, si no se aplicó. */
   giftCardNote: string | null;
+  /** El regalo de Adviento aplicado como descuento. `null` = ninguno. */
+  advent: AppliedAdvent | null;
+  /** Una advertencia del regalo aplicado, o por qué no se aplicó. */
+  adventNote: string | null;
 };
+
+/** Un regalo de Adviento que quedó como el descuento de la cuenta. */
+export type AppliedAdvent = { code: string; dayLabel: number; discount: Cop };
 
 /** Una tarjeta regalo promocional que quedó como el descuento de la cuenta. */
 export type AppliedGiftCard = { code: string; discount: Cop };
@@ -582,8 +617,17 @@ export function promoForItems(
 ): PromoQuote | null {
   const date = pricing.promoDate ?? null;
   if (date === null) return null;
+  return bestPromo({
+    lines: promoLinesOf(items),
+    date,
+    isFirstVisit: firstVisit,
+    loyaltyRewardPercent: loyaltyReward?.percent ?? null,
+  });
+}
 
-  const lines = items.flatMap((item, index) =>
+/** Los renglones como los lee una promo (sin el manual). */
+function promoLinesOf(items: readonly TicketItemInput[]): PromoLineInput[] {
+  return items.flatMap((item, index) =>
     item.kind === "manual"
       ? []
       : [
@@ -595,13 +639,6 @@ export function promoForItems(
           },
         ],
   );
-
-  return bestPromo({
-    lines,
-    date,
-    isFirstVisit: firstVisit,
-    loyaltyRewardPercent: loyaltyReward?.percent ?? null,
-  });
 }
 
 /** El descuento de la cuenta y el motivo con que se guarda. */
@@ -618,6 +655,9 @@ export type ResolvedDiscount = {
   giftCard: AppliedGiftCard | null;
   /** Por qué la tarjeta del borrador no quedó aplicada (promo mayor, mínimo…). */
   giftCardNote: string | null;
+  /** El regalo de Adviento, cuando es él el descuento. */
+  advent: AppliedAdvent | null;
+  adventNote: string | null;
   varianceReasonCode: VarianceReasonCode | null;
   varianceReason: string;
 };
@@ -656,51 +696,98 @@ export function resolveDiscount(
     : promoForItems(items, pricing, draft.firstVisit, loyaltyRewardOf(draft, pricing));
   const wanted = draft.applyPromo ? availablePromo : null;
 
-  // La tarjeta regalo **promocional** es un descuento más y compite con la
-  // promo: gana el mayor, nunca se suman. En un empate gana la promo y la
-  // tarjeta queda para otra visita — es lo mejor para la clienta.
+  // La tarjeta regalo **promocional** y el regalo de Adviento son descuentos
+  // más y compiten con la promo: gana el mayor, nunca se suman. En un empate
+  // gana la promo, después la tarjeta, y lo que no se usa queda para otra
+  // visita — es lo mejor para la clienta.
   const card = giftCardOf(draft, pricing);
   const cardDiscount = card === null ? null : giftCardDiscount(card, subtotal);
-  const useCard = cardDiscount !== null && (wanted === null || cardDiscount > wanted.discount);
+
+  const advent = adventOf(draft, pricing);
+  const date = pricing.promoDate ?? null;
+  const adventCalc =
+    advent === null || date === null
+      ? null
+      : adventCouponDiscount(advent, promoLinesOf(items), date, subtotal);
+  const adventDiscount = adventCalc !== null && adventCalc.discount > 0 ? adventCalc.discount : null;
+
+  const promoAmount = wanted?.discount ?? 0;
+  const useCard = cardDiscount !== null && cardDiscount > promoAmount;
+  const useAdvent =
+    adventDiscount !== null &&
+    adventDiscount > promoAmount &&
+    (cardDiscount === null || adventDiscount > cardDiscount);
+  const cardWins = useCard && !useAdvent;
+
   let giftCardNote: string | null = null;
-  if (card !== null && !card.funded && !useCard) {
+  if (card !== null && !card.funded && !cardWins) {
     giftCardNote =
       cardDiscount === null
         ? card.minTicketCop !== null && subtotal < card.minTicketCop
           ? `La tarjeta ${card.code} pide una cuenta de al menos $${card.minTicketCop.toLocaleString("es-CO")}.`
           : `La tarjeta ${card.code} no tiene nada que descontar.`
-        : `${wanted?.label ?? "La promo"} descuenta más: la tarjeta ${card.code} no se usa y queda para otra visita.`;
+        : `${useAdvent ? "El regalo de Adviento" : (wanted?.label ?? "La promo")} descuenta más: la tarjeta ${card.code} no se usa y queda para otra visita.`;
   }
 
-  const automatic = useCard ? cardDiscount : (wanted?.discount ?? null);
+  let adventNote: string | null = null;
+  if (advent !== null) {
+    if (date === null) adventNote = "No se sabe el día de la cita: el regalo no se puede calcular.";
+    else if (adventDiscount === null) adventNote = adventCalc?.note ?? "Este regalo no descuenta nada en esta cuenta.";
+    else if (!useAdvent) {
+      adventNote = `${cardWins ? `La tarjeta ${card!.code}` : (wanted?.label ?? "La promo")} descuenta más: el regalo ${advent.code} no se usa y queda para otra visita.`;
+    } else adventNote = adventCalc?.note ?? null;
+  }
+
+  const automatic = useAdvent ? adventDiscount : cardWins ? cardDiscount : (wanted?.discount ?? null);
   const discount =
     draft.totalOverride === null ? (automatic ?? 0) : subtotal - draft.totalOverride;
 
-  if (useCard && cardDiscount !== null && discount === cardDiscount) {
+  if (useAdvent && adventDiscount !== null && discount === adventDiscount) {
+    return {
+      discount,
+      availablePromo,
+      promo: null,
+      giftCard: null,
+      giftCardNote,
+      advent: { code: advent!.code, dayLabel: advent!.dayLabel, discount: adventDiscount },
+      adventNote,
+      varianceReasonCode: "promo",
+      varianceReason: adventReasonText(advent!.code, advent!.dayLabel),
+    };
+  }
+
+  if (cardWins && cardDiscount !== null && discount === cardDiscount) {
     return {
       discount,
       availablePromo,
       promo: null,
       giftCard: { code: card!.code, discount: cardDiscount },
       giftCardNote: null,
+      advent: null,
+      adventNote,
       varianceReasonCode: "promo",
       varianceReason: giftCardReasonText(card!.code),
     };
   }
 
-  if (useCard) {
-    // Un total escrito a mano manda, igual que con la promo: la tarjeta no se
-    // suma por debajo de una cifra que alguien escribió.
+  // Un total escrito a mano manda, igual que con la promo: ni la tarjeta ni el
+  // regalo se suman por debajo de una cifra que alguien escribió.
+  if (cardWins) {
     giftCardNote = `La tarjeta ${card!.code} no se suma a un total escrito a mano. Vuelve al calculado para usarla.`;
   }
+  if (useAdvent) {
+    adventNote = `El regalo ${advent!.code} no se suma a un total escrito a mano. Vuelve al calculado para usarlo.`;
+  }
 
-  if (!useCard && wanted !== null && discount === wanted.discount) {
+  if (!useAdvent && !cardWins && wanted !== null && discount === wanted.discount) {
     return {
       discount,
       availablePromo,
       promo: wanted,
       giftCard: null,
       giftCardNote,
+      advent: null,
+      adventNote,
       varianceReasonCode: "promo",
       // El premio dice de qué tarjeta: así una cuenta reabierta lo reconoce, y
       // se sabe cuál tarjeta se usó.
@@ -719,6 +806,8 @@ export function resolveDiscount(
     promo: null,
     giftCard: null,
     giftCardNote,
+    advent: null,
+    adventNote,
     varianceReasonCode: ownCode,
     varianceReason: ownCode === null ? "" : draft.varianceReason,
   };
@@ -909,6 +998,8 @@ export function priceDraft(
       varianceReasonCode: "cortesia",
       giftCard: null,
       giftCardNote: null,
+      advent: null,
+      adventNote: null,
     };
   }
 
@@ -928,6 +1019,8 @@ export function priceDraft(
       varianceReasonCode: null,
       giftCard: null,
       giftCardNote: null,
+      advent: null,
+      adventNote: null,
     };
   }
 
@@ -980,6 +1073,8 @@ export function priceDraft(
     varianceReasonCode: resolved.varianceReasonCode,
     giftCard: resolved.giftCard,
     giftCardNote: resolved.giftCardNote,
+    advent: resolved.advent,
+    adventNote: resolved.adventNote,
   };
 }
 

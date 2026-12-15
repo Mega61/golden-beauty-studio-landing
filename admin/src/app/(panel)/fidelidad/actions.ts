@@ -178,7 +178,7 @@ export async function marcarRegaloAdviento(code: string): Promise<RedeemActionRe
       ok: true,
       message:
         `Regalo de ${reward.customerName} (${reward.title}) marcado como usado. ` +
-        `Al cerrar la cuenta pon el descuento con motivo promo y la nota «${adventTicketNote(reward)}».`,
+        `Para el descuento, en la cuenta toca «Escanear regalo» (${reward.code ?? adventTicketNote(reward)}): se pone solo.`,
     };
   } catch (error) {
     unstable_rethrow(error);

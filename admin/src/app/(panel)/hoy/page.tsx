@@ -23,7 +23,7 @@ import { loadRangeAppointments } from "../caja/data";
 import { normalizePhoneE164 } from "../clientes/identity";
 import { activeRows, clientsForPhone, leadingCard } from "@/lib/stampee/model";
 import { pendingLoyaltyReward } from "@/lib/loyalty-reward";
-import { cerrarCuenta, consultarTarjetaRegalo, revisarPrimeraVisita } from "./actions";
+import { cerrarCuenta, consultarRegaloAdviento, consultarTarjetaRegalo, revisarPrimeraVisita } from "./actions";
 import { loadToday } from "./data";
 import { loadConfirmations, pendingConfirmations } from "../recordatorios/confirmations-data";
 import { loadReminders } from "../recordatorios/data";
@@ -368,6 +368,7 @@ export default async function HoyPage({
             combos={comboSource.combos}
             checkFirstVisit={revisarPrimeraVisita}
             giftCardLookup={consultarTarjetaRegalo}
+            adventLookup={consultarRegaloAdviento}
             isToday={isToday}
           />
         </DaySwipe>

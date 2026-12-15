@@ -26,6 +26,7 @@ import {
   useTicketOutbox,
   type CloseTicketAction,
   type FirstVisitCheck,
+  type AdventLookup,
   type GiftCardLookup,
   type FirstVisitStatus,
   type PendingTicket,
@@ -75,6 +76,7 @@ export function TodayList({
   combos = [],
   checkFirstVisit,
   giftCardLookup,
+  adventLookup,
   isToday = true,
 }: {
   appointments: readonly TodayAppointment[];
@@ -95,6 +97,8 @@ export function TodayList({
   checkFirstVisit?: FirstVisitCheck;
   /** Revisar una tarjeta regalo (`consultarTarjetaRegalo`). Sin esto, la hoja no la ofrece. */
   giftCardLookup?: GiftCardLookup;
+  /** Leer un regalo de Adviento (`consultarRegaloAdviento`). Sin esto, la hoja no lo ofrece. */
+  adventLookup?: AdventLookup;
   /** `false` cuando se está mirando un día anterior: cambia el texto del vacío. */
   isToday?: boolean;
 }) {
@@ -306,6 +310,7 @@ export function TodayList({
           combos={combos}
           firstVisitStatus={firstVisit?.id === current.eaAppointmentId ? firstVisit.status : null}
           giftCardLookup={giftCardLookup}
+          adventLookup={adventLookup}
           canCharge={canCharge}
           canGiveCourtesy={canGiveCourtesy}
           courtesyFromDefault={current.houseCourtesyDefault && current.finance.closedAt === null}
