@@ -315,6 +315,8 @@ export function parseDraft(raw: unknown): TicketDraft | null {
     // Un código que no es canónico no se adivina: se descarta, y la hoja lo
     // pide de nuevo. Ausente = sin tarjeta.
     giftCardCode: typeof raw.giftCardCode === "string" ? normalizeGiftCode(raw.giftCardCode) : null,
+    loyaltyCardId:
+      typeof raw.loyaltyCardId === "string" && raw.loyaltyCardId.length <= 64 ? raw.loyaltyCardId : null,
     updatedAt,
   };
 }

@@ -21,6 +21,7 @@ import {
   priceDraft,
   promoDateOf,
   removeService,
+  resolveDiscount,
   type TicketDraft,
   type TicketPricing,
 } from "./draft";
@@ -491,5 +492,91 @@ describe("la comisión de una cuenta con promo y dos servicios", () => {
     expect(plan.totals).toEqual([
       expect.objectContaining({ eaProviderId: 3, base: 110_000, amount: 44_000 }),
     ]);
+  });
+});
+
+// ── El premio de la tarjeta de sellos (2026-12-15) ─────────────────────────
+
+describe("priceDraft — premio de la tarjeta de sellos", () => {
+  const premio = {
+    cardId: "card-9",
+    percent: 15,
+    rewardName: "15% en tu siguiente servicio",
+    needsRedeem: true,
+  };
+  const conPremio = (date: typeof MIERCOLES): TicketPricing => ({ ...el(date), loyaltyReward: premio });
+
+  it("se pone solo: 15 % en el servicio, sin pedir motivo", () => {
+    const r = priceDraft(borrador(RUBBER, { loyaltyCardId: "card-9" }), CATALOGO, conPremio(JUEVES));
+    expect(r.errors).toEqual([]);
+    expect(r.promo).toMatchObject({ kind: "premio", slug: "premio-tarjeta", discount: 10_500 });
+    expect(r.totals).toMatchObject({ subtotal: 70_000, discount: 10_500, amountCharged: 59_500 });
+    expect(r.varianceReasonCode).toBe("promo");
+    const items = draftToItems(borrador(RUBBER, { loyaltyCardId: "card-9" }), CATALOGO, conPremio(JUEVES)).items;
+    expect(
+      resolveDiscount(borrador(RUBBER, { loyaltyCardId: "card-9" }), items, 70_000, conPremio(JUEVES))
+        .varianceReason,
+    ).toBe("premio-tarjeta · card-9");
+  });
+
+  it("no toca los adicionales", () => {
+    const r = priceDraft(
+      borrador(RUBBER, { loyaltyCardId: "card-9", extras: { [String(DISENO)]: 2 } }),
+      CATALOGO,
+      conPremio(JUEVES),
+    );
+    expect(r.totals).toMatchObject({ subtotal: 90_000, discount: 10_500 });
+  });
+
+  it("no se suma con la promo del día: gana la mayor (miércoles de pies, 15.000 > 8.250)", () => {
+    const r = priceDraft(borrador(SEMI_PIES, { loyaltyCardId: "card-9" }), CATALOGO, conPremio(MIERCOLES));
+    expect(r.promo?.slug).toBe("miercoles-pies");
+    expect(r.totals?.discount).toBe(15_000);
+  });
+
+  it("le gana al 10 % de primera visita", () => {
+    const r = priceDraft(
+      borrador(RUBBER, { loyaltyCardId: "card-9", firstVisit: true }),
+      CATALOGO,
+      conPremio(JUEVES),
+    );
+    expect(r.promo?.kind).toBe("premio");
+    expect(r.totals?.discount).toBe(10_500);
+  });
+
+  it("sin la tarjeta en el borrador, o con otra, no hay premio", () => {
+    expect(priceDraft(borrador(RUBBER), CATALOGO, conPremio(JUEVES)).promo).toBeNull();
+    expect(
+      priceDraft(borrador(RUBBER, { loyaltyCardId: "otra" }), CATALOGO, conPremio(JUEVES)).promo,
+    ).toBeNull();
+  });
+
+  it("quitar la promo lo quita", () => {
+    const r = priceDraft(
+      borrador(RUBBER, { loyaltyCardId: "card-9", applyPromo: false }),
+      CATALOGO,
+      conPremio(JUEVES),
+    );
+    expect(r.availablePromo?.kind).toBe("premio");
+    expect(r.totals?.discount).toBe(0);
+  });
+
+  it("una cuenta guardada con el premio se reabre con él", () => {
+    const d = draftFromFinance(77, RUBBER, {
+      performedServiceId: RUBBER,
+      discount: 10_500,
+      tip: 0,
+      amountCharged: 59_500,
+      payments: [{ method: "efectivo", amount: 59_500 }],
+      serviceNotes: "",
+      varianceReasonCode: "promo",
+      varianceReason: "premio-tarjeta · card-9",
+      items: [{ kind: "servicio", eaServiceId: RUBBER, qty: 1, unitPrice: 70_000, note: null }],
+    });
+    expect(d.loyaltyCardId).toBe("card-9");
+    expect(d.applyPromo).toBe(true);
+    expect(d.firstVisit).toBe(false);
+    const r = priceDraft(d, CATALOGO, conPremio(JUEVES));
+    expect(r.totals?.amountCharged).toBe(59_500);
   });
 });

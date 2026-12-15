@@ -22,6 +22,7 @@ import { describePending, groupPendingByDay, type PendingCharge } from "@/lib/pe
 import { loadRangeAppointments } from "../caja/data";
 import { normalizePhoneE164 } from "../clientes/identity";
 import { activeRows, clientsForPhone, leadingCard } from "@/lib/stampee/model";
+import { pendingLoyaltyReward } from "@/lib/loyalty-reward";
 import { cerrarCuenta, consultarTarjetaRegalo, revisarPrimeraVisita } from "./actions";
 import { loadToday } from "./data";
 import { loadConfirmations, pendingConfirmations } from "../recordatorios/confirmations-data";
@@ -186,6 +187,7 @@ export default async function HoyPage({
       adventRewards === null ? 0 : availableCouponCount(adventRewards, clients.map((c) => c.id));
     const e164 = normalizePhoneE164(appointment.customerPhone);
     const card = leadingCard(cards);
+    const reward = pendingLoyaltyReward(cards, appointment.start.slice(0, 10));
     const share =
       sentCardIds === null
         ? null
@@ -204,6 +206,12 @@ export default async function HoyPage({
       ...(card && (card.stage === "lista" || card.stage === "cerca")
         ? { loyalty: { stage: card.stage, remaining: card.remaining, rewardName: card.rewardName } }
         : {}),
+      // Un premio ya canjeado con el botón que todavía no se usó también es
+      // "Premio listo": quien cobra tiene que verlo.
+      ...(reward !== null && !reward.needsRedeem
+        ? { loyalty: { stage: "lista" as const, remaining: 0, rewardName: reward.rewardName } }
+        : {}),
+      ...(reward !== null ? { loyaltyReward: reward } : {}),
       ...(adventCount > 0
         ? { advent: { count: adventCount, href: verTodas && e164 ? `/clientes/${e164.slice(1)}` : null } }
         : {}),

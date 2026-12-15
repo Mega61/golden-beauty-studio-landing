@@ -190,4 +190,27 @@ export const CITAS_DEMO: TodayAppointment[] = [
     bookedServiceName: "Tradicional manos",
     finance: { ...SIN_CUENTA, snapshot: 30_000, snapshotSource: "webhook" },
   },
+  {
+    // Trae el premio de la tarjeta de sellos: la cuenta lo pone sola.
+    eaAppointmentId: 4105,
+    start: hora("17:00"),
+    end: hora("18:00"),
+    status: "Confirmada",
+    customerName: "Catalina Ortiz",
+    customerPhone: "+573015550102",
+    eaCustomerId: 705,
+    houseCourtesyDefault: false,
+    eaProviderId: 4,
+    providerName: "Marcela",
+    bookedServiceId: 13,
+    bookedServiceName: "Semipermanente manos",
+    loyalty: { stage: "lista", remaining: 0, rewardName: "15% en tu siguiente servicio" },
+    loyaltyReward: {
+      cardId: "demo-card",
+      percent: 15,
+      rewardName: "15% en tu siguiente servicio",
+      needsRedeem: false,
+    },
+    finance: { ...SIN_CUENTA, snapshot: 50_000, snapshotSource: "webhook" },
+  },
 ];

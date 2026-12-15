@@ -46,6 +46,11 @@ import {
   giftCodeFromReason,
   type GiftCardQuote,
 } from "@/lib/gift-cards";
+import {
+  loyaltyCardFromReason,
+  loyaltyRewardReasonText,
+  type LoyaltyRewardQuote,
+} from "@/lib/loyalty-reward";
 import { findService, type TicketCatalog } from "./catalog";
 
 /** Sube cuando la forma guardada deja de ser legible por el código nuevo. */
@@ -137,6 +142,13 @@ export type TicketDraft = {
    * y el servidor la vuelve a leer al guardar. Ausente o `null` = ninguna.
    */
   giftCardCode?: string | null;
+  /**
+   * La tarjeta de sellos cuyo **premio** trae esta cuenta (id de Stampee). Lo
+   * pone la hoja al abrir una cuenta nueva si la clienta tiene el premio
+   * (`TicketPricing.loyaltyReward`); el descuento entra como una promo más y
+   * sigue `applyPromo`. Ausente o `null` = ninguno.
+   */
+  loyaltyCardId?: string | null;
   /** Epoch ms de la última tecla. Sirve para ordenar y para depurar. */
   updatedAt: number;
 };
@@ -173,6 +185,12 @@ export type TicketPricing = {
    * a leer y no le cree a la pantalla.
    */
   deposit?: Cop;
+  /**
+   * El premio de la tarjeta de sellos que le toca a la cita
+   * (`pendingLoyaltyReward()`). Solo cuenta si es la tarjeta de
+   * `draft.loyaltyCardId`. El servidor lo vuelve a leer de Stampee.
+   */
+  loyaltyReward?: LoyaltyRewardQuote | null;
 };
 
 /** ¿Pago con plata que entró otro día (tarjeta regalo o adelanto)? No viaja con la cuenta. */
@@ -186,6 +204,14 @@ export function giftCardOf(draft: TicketDraft, pricing: TicketPricing): GiftCard
   if (code === null || draft.houseCourtesy) return null;
   const card = pricing.giftCard ?? null;
   return card !== null && card.code === code ? card : null;
+}
+
+/** El premio del borrador, si la lectura que hay es la de su tarjeta. */
+export function loyaltyRewardOf(draft: TicketDraft, pricing: TicketPricing): LoyaltyRewardQuote | null {
+  const cardId = draft.loyaltyCardId ?? null;
+  if (cardId === null || draft.houseCourtesy) return null;
+  const reward = pricing.loyaltyReward ?? null;
+  return reward !== null && reward.cardId === cardId ? reward : null;
 }
 
 /** El día de una hora de pared de EA (`"2026-10-14 10:00:00"` → `"2026-10-14"`). */
@@ -228,6 +254,7 @@ export function emptyDraft(
     applyPromo: promo.applyPromo ?? true,
     firstVisit: promo.firstVisit ?? false,
     giftCardCode: null,
+    loyaltyCardId: null,
     updatedAt: now,
   };
 }
@@ -334,6 +361,7 @@ export function draftFromFinance(
     applyPromo: promo,
     firstVisit: promo && !fromGiftCard && finance.varianceReason.startsWith(FIRST_VISIT_SLUG),
     giftCardCode,
+    loyaltyCardId: promo ? loyaltyCardFromReason(finance.varianceReason) : null,
     updatedAt: now,
   };
 }
@@ -460,7 +488,8 @@ export function isDirty(draft: TicketDraft, baseline: TicketDraft): boolean {
     draft.houseCourtesy !== baseline.houseCourtesy ||
     draft.applyPromo !== baseline.applyPromo ||
     draft.firstVisit !== baseline.firstVisit ||
-    (draft.giftCardCode ?? null) !== (baseline.giftCardCode ?? null)
+    (draft.giftCardCode ?? null) !== (baseline.giftCardCode ?? null) ||
+    (draft.loyaltyCardId ?? null) !== (baseline.loyaltyCardId ?? null)
   );
 }
 
@@ -548,6 +577,8 @@ export function promoForItems(
   items: readonly TicketItemInput[],
   pricing: TicketPricing,
   firstVisit: boolean,
+  /** El premio de la tarjeta de sellos de la cuenta (`loyaltyRewardOf()`). */
+  loyaltyReward: LoyaltyRewardQuote | null = null,
 ): PromoQuote | null {
   const date = pricing.promoDate ?? null;
   if (date === null) return null;
@@ -565,7 +596,12 @@ export function promoForItems(
         ],
   );
 
-  return bestPromo({ lines, date, isFirstVisit: firstVisit });
+  return bestPromo({
+    lines,
+    date,
+    isFirstVisit: firstVisit,
+    loyaltyRewardPercent: loyaltyReward?.percent ?? null,
+  });
 }
 
 /** El descuento de la cuenta y el motivo con que se guarda. */
@@ -617,7 +653,7 @@ export function resolveDiscount(
 ): ResolvedDiscount {
   const availablePromo = draft.houseCourtesy
     ? null
-    : promoForItems(items, pricing, draft.firstVisit);
+    : promoForItems(items, pricing, draft.firstVisit, loyaltyRewardOf(draft, pricing));
   const wanted = draft.applyPromo ? availablePromo : null;
 
   // La tarjeta regalo **promocional** es un descuento más y compite con la
@@ -666,7 +702,12 @@ export function resolveDiscount(
       giftCard: null,
       giftCardNote,
       varianceReasonCode: "promo",
-      varianceReason: wanted.slug,
+      // El premio dice de qué tarjeta: así una cuenta reabierta lo reconoce, y
+      // se sabe cuál tarjeta se usó.
+      varianceReason:
+        wanted.kind === "premio" && draft.loyaltyCardId
+          ? loyaltyRewardReasonText(draft.loyaltyCardId)
+          : wanted.slug,
     };
   }
 

@@ -57,10 +57,20 @@ import { availableDeposit, depositExcess } from "@/lib/deposits";
 import { isPrepaidMethod, moneyPaymentsOf, pushableAmountOf } from "@/lib/ingest-payload";
 import {
   getGiftCardByCode,
+  invalidateLoyalty,
+  loadLoyalty,
+  redeemCard,
   redeemGiftCard,
   unredeemGiftCard,
   type GiftCardDto,
 } from "@/lib/stampee/client";
+import { clientsForPhone } from "@/lib/stampee/model";
+import {
+  loyaltyCardFromReason,
+  pendingLoyaltyReward,
+  rewardPercent,
+  type LoyaltyRewardQuote,
+} from "@/lib/loyalty-reward";
 import { marcarCompletadaAlCerrar } from "./attendance";
 import { loadCatalogForClose } from "./catalog-server";
 import { detectFirstVisit, type FirstVisitStatus } from "./first-visit";
@@ -217,6 +227,8 @@ const InputSchema = z.object({
   firstVisit: z.boolean().optional(),
   // Solo el código. Ausente o `null` = sin tarjeta (y la que tuviera, se libera).
   giftCardCode: z.string().max(40).nullable().optional(),
+  // Solo el id. Ausente o `null` = sin premio de la tarjeta de sellos.
+  loyaltyCardId: z.string().max(64).nullable().optional(),
   clientRequestId: z.string().max(64),
 });
 
@@ -392,6 +404,7 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
     applyPromo: data.applyPromo === true,
     firstVisit: data.firstVisit === true,
     giftCardCode: giftCode,
+    loyaltyCardId: data.loyaltyCardId ?? null,
     updatedAt: Date.now(),
   };
 
@@ -410,6 +423,23 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
     giftQuote = lookup.check.quote;
   }
 
+  // --- El premio de la tarjeta de sellos, fresco de Stampee ----------------
+  //
+  // Solo si la hoja lo trajo y la promo va prendida: sin eso no descuenta nada
+  // y no hay que preguntarle a Stampee.
+  let loyaltyReward: LoyaltyRewardQuote | null = null;
+  if (draft.loyaltyCardId && draft.applyPromo && !houseCourtesy) {
+    const lookup = await loadLoyaltyRewardFor(
+      ea,
+      appointment,
+      draft.loyaltyCardId,
+      loyaltyCardFromReason(existing.variance_reason),
+    );
+    if (lookup.kind === "later") return masTarde(lookup.message);
+    if (lookup.kind === "gone") return rechazo(lookup.message);
+    loyaltyReward = lookup.reward;
+  }
+
   const pricing: TicketPricing = {
     bookedServiceId: existing.booked_service_id,
     bookedSnapshot: existing.service_price_snapshot,
@@ -417,6 +447,7 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
     // promo del miércoles es de la cita del miércoles.
     promoDate: promoDateOf(appointment.start),
     giftCard: giftQuote,
+    loyaltyReward,
   };
 
   const { items } = draftToItems(draft, catalog, pricing);
@@ -607,7 +638,9 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
   const varianceReasonCode = houseCourtesy ? "cortesia" : (resolved?.varianceReasonCode ?? null);
   const varianceText = houseCourtesy
     ? ""
-    : resolved?.promo
+    : resolved?.promo?.kind === "premio"
+      ? resolved.varianceReason
+      : resolved?.promo
       ? promoReasonText(resolved.promo.slug, firstVisitCheck)
       : resolved?.giftCard
         ? resolved.varianceReason
@@ -675,6 +708,22 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
     unstable_rethrow(error);
     console.error("[hoy] no se pudo leer la comisión de la cuenta", error);
     return masTarde("La base no respondió. Se reintenta solo.");
+  }
+
+  // --- El premio, canjeado en Stampee antes de escribir ---------------------
+  //
+  // Solo si fue el descuento que ganó y la tarjeta sigue llena. Si la escritura
+  // falla después, la tarjeta queda canjeada pero el premio sigue pendiente
+  // (la clienta no ha vuelto): el reintento lo vuelve a encontrar.
+  if (resolved?.promo?.kind === "premio" && loyaltyReward?.needsRedeem) {
+    const redeemed = await redeemCard(loyaltyReward.cardId, {
+      actorName: `${session.name || session.email} (al cobrar)`,
+      today: pricing.promoDate ?? instantToEaLocal(now).slice(0, 10),
+    });
+    if (!redeemed.ok) {
+      console.error("[hoy] Stampee no canjeó la tarjeta de sellos", loyaltyReward.cardId, redeemed.message);
+      return masTarde("Stampee no respondió para el premio de la tarjeta. Se reintenta solo.");
+    }
   }
 
   // --- La tarjeta regalo, en Stampee, antes de escribir -------------------
@@ -962,6 +1011,52 @@ async function customerOf(
   } catch {
     return null;
   }
+}
+
+type LoyaltyRewardLookup =
+  | { kind: "ok"; reward: LoyaltyRewardQuote }
+  | { kind: "gone"; message: string }
+  | { kind: "later"; message: string };
+
+/**
+ * El premio de la tarjeta `cardId`, si todavía le toca a esta cita. También
+ * vale si la cuenta ya se había guardado con ese premio (`savedCardId`):
+ * corregirla no puede quitárselo aunque la clienta haya vuelto después.
+ */
+async function loadLoyaltyRewardFor(
+  ea: ReturnType<typeof createEaClient>,
+  appointment: { customerId: number | null; start: EaLocalDateTime },
+  cardId: string,
+  savedCardId: string | null,
+): Promise<LoyaltyRewardLookup> {
+  const customer = await customerOf(ea, appointment.customerId);
+  if (customer === null) {
+    return { kind: "later", message: "No se pudo leer la clienta para el premio de la tarjeta. Se reintenta solo." };
+  }
+  invalidateLoyalty();
+  const loyalty = await loadLoyalty();
+  if (!loyalty.ok) {
+    return { kind: "later", message: "Stampee no respondió para el premio de la tarjeta. Se reintenta solo." };
+  }
+  const cards = clientsForPhone(loyalty.data, customer.phone).flatMap((client) => client.cards);
+  const day = appointment.start.slice(0, 10);
+  const pending = pendingLoyaltyReward(cards, day);
+  if (pending !== null && pending.cardId === cardId) return { kind: "ok", reward: pending };
+
+  const card = cards.find((c) => c.id === cardId);
+  const percent = rewardPercent(card?.rewardName);
+  if (card !== undefined && percent !== null && savedCardId === cardId) {
+    return {
+      kind: "ok",
+      reward: { cardId, percent, rewardName: card.rewardName, needsRedeem: card.stage === "lista" },
+    };
+  }
+  return {
+    kind: "gone",
+    message:
+      "El premio de la tarjeta de sellos ya no le toca a esta cita (ya se usó en otra visita). " +
+      "Quita la promo de la cuenta y vuelve a guardar.",
+  };
 }
 
 /** Deshace una redención hecha en esta misma llamada. Mejor esfuerzo, con log. */
