@@ -8,7 +8,13 @@ import { Button } from "@/components/ui/Button";
 import { Checkbox, Field, FormErrorSummary, TextInput } from "@/components/ui/Field";
 import { DateField, TimeField } from "@/components/ui/Pickers";
 import type { EaLocalDate } from "@/lib/ea/datetime";
-import { describePlan, planBlock, type BlockForm as BlockFormValues } from "./block-resource";
+import {
+  describePlan,
+  modeOf,
+  planBlock,
+  type BlockForm as BlockFormValues,
+  type BlockFormMode,
+} from "./block-resource";
 
 /**
  * "Bloquear": **un botón y un formulario** para los tres recursos de EA.
@@ -22,7 +28,17 @@ import { describePlan, planBlock, type BlockForm as BlockFormValues } from "./bl
  * que dice en voz alta qué se va a escribir ("Se van a registrar 2 ausencias de
  * la profesional"). Esconder el nombre técnico no puede significar que la
  * usuaria no sepa qué firmó.
+ *
+ * ## Bloquear o abrir
+ *
+ * El mismo botón sirve para lo contrario: **abrir un horario especial** un día
+ * (un domingo de diciembre, un día que se atiende hasta las 9 p. m.). Por
+ * debajo es la misma `working_plan_exception` de "ese día trabaja en otro
+ * horario", pero escondida detrás de "Solo algunas profesionales" nadie la
+ * encontraba. En modo `habilitar` el formulario pregunta solo quién atiende,
+ * qué día y de qué hora a qué hora.
  */
+
 
 export type BlockFormProps = {
   providers: readonly ProviderOption[];
@@ -65,6 +81,35 @@ export function BlockForm({
   });
   const editing = initial !== null;
   const [submitted, setSubmitted] = useState(false);
+  const [mode, setMode] = useState<BlockFormMode>(() => modeOf(initial));
+  const opening = mode === "habilitar";
+
+  const changeMode = (next: BlockFormMode) => {
+    setMode(next);
+    setSubmitted(false);
+    setValues((current) =>
+      next === "habilitar"
+        ? {
+            ...current,
+            scope: "profesional",
+            kind: "horario",
+            allDay: false,
+            // Las horas del bloqueo por defecto (9 a 1) no son una jornada.
+            endTime:
+              current.startTime === "09:00" && current.endTime === "13:00" ? "18:00" : current.endTime,
+            // Abrir un día casi siempre es para todo el estudio: sin nadie
+            // preelegido, quedan todas marcadas.
+            providerIds:
+              current.providerIds.length > 0 ? current.providerIds : providers.map((p) => p.id),
+          }
+        : {
+            ...current,
+            scope: preset !== null ? "profesional" : "estudio",
+            kind: "ausencia",
+            providerIds: preset !== null ? [preset] : [],
+          },
+    );
+  };
 
   const toggleProvider = (id: number, on: boolean) =>
     setValues((current) => ({
@@ -103,8 +148,48 @@ export function BlockForm({
         />
       ) : null}
 
+      {/* Editar no cambia de modo: un bloqueo no se vuelve un horario. */}
+      {!editing ? (
+        <fieldset style={{ border: 0, margin: 0, padding: 0 }}>
+          <legend className="ui-label" style={{ marginBottom: "0.375rem" }}>
+            ¿Qué quieres hacer?
+          </legend>
+          <div className={styles.choices}>
+            <label className={styles.choice}>
+              <input
+                type="radio"
+                name="modo"
+                checked={!opening}
+                onChange={() => changeMode("bloquear")}
+              />
+              <span className={styles.choiceText}>
+                <span className={styles.choiceTitle}>Bloquear</span>
+                <span className={styles.choiceHint}>
+                  Cerrar el estudio o tapar un rato en que alguien no está.
+                </span>
+              </span>
+            </label>
+            <label className={styles.choice}>
+              <input
+                type="radio"
+                name="modo"
+                checked={opening}
+                onChange={() => changeMode("habilitar")}
+              />
+              <span className={styles.choiceText}>
+                <span className={styles.choiceTitle}>Abrir un horario especial</span>
+                <span className={styles.choiceHint}>
+                  Atender un día que normalmente no se abre, o más temprano o más tarde.
+                </span>
+              </span>
+            </label>
+          </div>
+        </fieldset>
+      ) : null}
+
       {/* La primera pregunta es la que decide el recurso, y por eso es la que
           tiene el tamaño. */}
+      {!opening ? (
       <fieldset style={{ border: 0, margin: 0, padding: 0 }}>
         <legend className="ui-label" style={{ marginBottom: "0.375rem" }}>
           ¿A quién le aplica?
@@ -147,6 +232,7 @@ export function BlockForm({
           </label>
         </div>
       </fieldset>
+      ) : null}
 
       {values.scope === "profesional" ? (
         <>
@@ -159,7 +245,7 @@ export function BlockForm({
                 }
               >
                 <legend className="ui-label" style={{ marginBottom: "0.375rem" }}>
-                  ¿Quiénes?
+                  {opening ? "¿Quiénes atienden?" : "¿Quiénes?"}
                 </legend>
                 <div className={styles.choices}>
                   {/* "Todas" marca a cada una, no cierra el estudio: sigue
@@ -201,6 +287,7 @@ export function BlockForm({
             </Anchored>
           ) : null}
 
+          {!opening ? (
           <fieldset style={{ border: 0, margin: 0, padding: 0 }}>
             <legend className="ui-label" style={{ marginBottom: "0.375rem" }}>
               ¿Qué pasa?
@@ -236,6 +323,7 @@ export function BlockForm({
               </label>
             </div>
           </fieldset>
+          ) : null}
         </>
       ) : null}
 
@@ -274,6 +362,7 @@ export function BlockForm({
         </Anchored>
       </div>
 
+      {!opening ? (
       <Checkbox
         label={values.kind === "horario" && values.scope === "profesional" ? "Día libre" : "Todo el día"}
         hint={
@@ -284,11 +373,12 @@ export function BlockForm({
         checked={values.allDay}
         onChange={(e) => set("allDay", e.target.checked)}
       />
+      ) : null}
 
       {!values.allDay ? (
         <div className={`${styles.formRow} ${styles.formRow2}`}>
           <Anchored field="startTime">
-            <Field label="Desde las" required error={errorFor(errors, "startTime", submitted)}>
+            <Field label={opening ? "Abre a las" : "Desde las"} required error={errorFor(errors, "startTime", submitted)}>
               {(wired) => (
                 <TimeField
                   {...wired}
@@ -299,7 +389,7 @@ export function BlockForm({
             </Field>
           </Anchored>
           <Anchored field="endTime">
-            <Field label="Hasta las" required error={errorFor(errors, "endTime", submitted)}>
+            <Field label={opening ? "Cierra a las" : "Hasta las"} required error={errorFor(errors, "endTime", submitted)}>
               {(wired) => (
                 <TimeField
                   {...wired}
@@ -312,6 +402,17 @@ export function BlockForm({
         </div>
       ) : null}
 
+      {opening ? (
+        <p className={styles.formPreview}>
+          Ese día este horario reemplaza al de siempre, sin descanso de almuerzo. Si solo
+          quieres abrir más temprano, pon la hora nueva de apertura y la de cierre de
+          siempre. La reserva en línea ofrece estas horas sola.
+        </p>
+      ) : null}
+
+      {/* El horario especial no guarda motivo en EA: el campo no se ofrece
+          para no prometer algo que no se va a ver. */}
+      {!(values.scope === "profesional" && values.kind === "horario") ? (
       <Field label="Motivo" hint="Se ve en la agenda. Opcional.">
         {(wired) => (
           <TextInput
@@ -322,6 +423,7 @@ export function BlockForm({
           />
         )}
       </Field>
+      ) : null}
 
       {planned.ok ? (
         <p className={styles.formPreview}>{describePlan(planned.plan, planned.days)}</p>
@@ -329,7 +431,7 @@ export function BlockForm({
 
       <div className={styles.formRow}>
         <Button type="submit" variant="primary" loading={saving} block>
-          {editing ? "Guardar cambios" : "Bloquear"}
+          {editing ? "Guardar cambios" : opening ? "Abrir horario" : "Bloquear"}
         </Button>
         <Button variant="ghost" onClick={onCancel} block>
           Cancelar

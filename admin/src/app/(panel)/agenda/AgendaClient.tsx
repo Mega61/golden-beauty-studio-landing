@@ -625,12 +625,19 @@ export function AgendaClient({
 
       if (result.status === "ok") {
         setPanel({ kind: "none" });
+        const opening = values.scope === "profesional" && values.kind === "horario" && !values.allDay;
         toast({
-          message: editing
-            ? "Bloqueo actualizado."
-            : result.created === 1
-              ? "Bloqueo guardado."
-              : `${result.created} bloqueos guardados.`,
+          message: opening
+            ? editing
+              ? "Horario especial actualizado."
+              : result.created === 1
+                ? "Horario especial guardado."
+                : `${result.created} horarios especiales guardados.`
+            : editing
+              ? "Bloqueo actualizado."
+              : result.created === 1
+                ? "Bloqueo guardado."
+                : `${result.created} bloqueos guardados.`,
           tone: "ok",
         });
         void refresh();
@@ -850,10 +857,14 @@ export function AgendaClient({
         : "Editar cita"
       : panel.kind === "block"
         ? panel.editing
-          ? "Editar bloqueo"
-          : "Bloquear"
+          ? isSpecialHours(panel.editing)
+            ? "Editar horario especial"
+            : "Editar bloqueo"
+          : "Bloquear o abrir horario"
         : panel.kind === "blockDetail"
-          ? "Bloqueo"
+          ? isSpecialHours(panel.block)
+            ? "Horario especial"
+            : "Bloqueo"
         : panel.kind === "legacy"
           ? "Cita de Agenda Pro"
           : "Cita";
@@ -895,14 +906,14 @@ export function AgendaClient({
             <Button
               size="sm"
               icon="candado"
-              aria-label="Bloquear"
+              aria-label="Bloquear o abrir horario"
               disabled={readOnly}
               onClick={() => {
                 setFormError(null);
                 setPanel({ kind: "block", date: dates[0], providerId: ownProviderId });
               }}
             >
-              <span className="ui-text-wide">Bloquear</span>
+              <span className="ui-text-wide">Bloqueos y horarios</span>
             </Button>
             <span className="ui-only-wide">
               <Button
@@ -1375,4 +1386,13 @@ function draftFrom(
     sendWhatsappConfirmation: false,
     extraServiceIds: planned?.[appointment.id] ?? [],
   };
+}
+
+/** Un horario especial con horas: se nombra como horario, no como bloqueo. */
+function isSpecialHours(block: BlockRef): boolean {
+  return (
+    block.resource === "working_plan_exceptions" &&
+    block.item.startTime !== null &&
+    block.item.endTime !== null
+  );
 }
