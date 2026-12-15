@@ -80,6 +80,22 @@ export type BlockForm = {
   reason: string;
 };
 
+/**
+ * Lo primero que pregunta el formulario: tapar tiempo o **abrir** uno.
+ *
+ * `habilitar` no es un recurso nuevo: es `scope: "profesional"` +
+ * `kind: "horario"` con horas, la misma excepción de plan, presentada como lo
+ * que la dueña quiere hacer ("abrir el domingo de 10 a 4").
+ */
+export type BlockFormMode = "bloquear" | "habilitar";
+
+/** Un horario guardado con horas (no un día libre) se edita como "abrir". */
+export function modeOf(form: BlockForm | null): BlockFormMode {
+  return form !== null && form.scope === "profesional" && form.kind === "horario" && !form.allDay
+    ? "habilitar"
+    : "bloquear";
+}
+
 /** Qué recurso de EA hay que escribir, y con qué cuerpo. */
 export type BlockPlan =
   | { resource: "blocked_periods"; inputs: BlockedPeriodInput[] }
@@ -108,7 +124,7 @@ export const BLOCK_RESOURCE_LABEL: Readonly<
     one: "ausencia de profesional",
     many: "ausencias de profesional",
   },
-  working_plan_exceptions: { one: "horario excepcional", many: "horarios excepcionales" },
+  working_plan_exceptions: { one: "horario especial", many: "horarios especiales" },
 };
 
 // ---------------------------------------------------------------------------

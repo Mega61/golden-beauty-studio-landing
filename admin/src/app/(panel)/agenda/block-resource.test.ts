@@ -6,6 +6,7 @@ import {
   describePlan,
   findBlock,
   formFromBlock,
+  modeOf,
   planBlock,
   type BlockForm,
   type BlockPlan,
@@ -262,10 +263,10 @@ describe("describePlan", () => {
     );
   });
 
-  it("pluraliza el horario excepcional sin pegarle una s al final", () => {
+  it("pluraliza el horario especial sin pegarle una s al final", () => {
     const tres = planOf({ kind: "horario", endDate: d("2026-09-04"), startTime: "11:00" });
     expect(describePlan(tres.plan, tres.days)).toBe(
-      "Se van a registrar 3 horarios excepcionales.",
+      "Se van a registrar 3 horarios especiales.",
     );
   });
 
@@ -456,5 +457,46 @@ describe("findBlock y blocksOnDay", () => {
     expect(blocksOnDay(d("2026-12-24"), data).map((b) => b.item.id)).toEqual([1, 3, 2]);
     expect(blocksOnDay(d("2026-12-25"), data).map((b) => b.item.id)).toEqual([1]);
     expect(blocksOnDay(d("2026-12-26"), data)).toEqual([]);
+  });
+});
+
+describe("abrir un horario especial", () => {
+  it("abrir un domingo para dos profesionales es una excepción con horas por cada una", () => {
+    const inputs = inputsOf("working_plan_exceptions", {
+      kind: "horario",
+      providerIds: [4, 7],
+      startDate: d("2026-12-20"),
+      endDate: d("2026-12-20"),
+      startTime: "10:00",
+      endTime: "16:00",
+    });
+
+    expect(inputs).toEqual([
+      { startDate: "2026-12-20", endDate: "2026-12-20", startTime: "10:00", endTime: "16:00", breaks: [], providerId: 4 },
+      { startDate: "2026-12-20", endDate: "2026-12-20", startTime: "10:00", endTime: "16:00", breaks: [], providerId: 7 },
+    ]);
+  });
+
+  it("un horario con horas se edita como abrir; un día libre, como bloqueo", () => {
+    expect(modeOf(form({ kind: "horario" }))).toBe("habilitar");
+    expect(modeOf(form({ kind: "horario", allDay: true }))).toBe("bloquear");
+    expect(modeOf(form({ kind: "ausencia" }))).toBe("bloquear");
+    expect(modeOf(null)).toBe("bloquear");
+  });
+
+  it("guardar sin tocar un horario especial vuelve a abrir el formulario en abrir", () => {
+    const ref: BlockRef = {
+      resource: "working_plan_exceptions",
+      item: {
+        id: 9,
+        providerId: 4,
+        startDate: d("2026-12-20"),
+        endDate: d("2026-12-20"),
+        startTime: "10:00",
+        endTime: "16:00",
+        breaks: [],
+      },
+    };
+    expect(modeOf(formFromBlock(ref))).toBe("habilitar");
   });
 });
