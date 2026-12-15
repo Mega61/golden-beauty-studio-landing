@@ -172,7 +172,10 @@ export function summarizeCard(
   campaign: StampeeCampaignRaw | undefined,
 ): LoyaltyCard {
   const snapshot = card.templateSnapshot ?? {};
-  const totalStamps = Math.max(num(snapshot.totalStamps) ?? campaign?.totalStamps ?? card.stamps, 1);
+  const totalStamps = Math.max(
+    num(snapshot.totalStamps) ?? campaign?.totalStamps ?? card.stamps,
+    1,
+  );
 
   let winBack = 0;
   let issuedAmount: number | undefined;
@@ -186,8 +189,10 @@ export function summarizeCard(
       issuedAt = ts;
       issuedAmount = tx.amount;
     }
-    if (tx.type === "stamp_add" && (lastVisitAt === null || ts > lastVisitAt)) lastVisitAt = ts;
-    if (tx.type === "redeem" && (redeemedAt === null || ts > redeemedAt)) redeemedAt = ts;
+    if (tx.type === "stamp_add" && (lastVisitAt === null || ts > lastVisitAt))
+      lastVisitAt = ts;
+    if (tx.type === "redeem" && (redeemedAt === null || ts > redeemedAt))
+      redeemedAt = ts;
     if (tx.type === "gift") winBack += tx.amount;
   }
 
@@ -210,7 +215,8 @@ export function summarizeCard(
     gifted: { welcome, winBack },
     fromVisits: Math.max(card.stamps - welcome - winBack, 0),
     issuedAt: issuedAt === null ? null : new Date(issuedAt).toISOString(),
-    lastVisitAt: lastVisitAt === null ? null : new Date(lastVisitAt).toISOString(),
+    lastVisitAt:
+      lastVisitAt === null ? null : new Date(lastVisitAt).toISOString(),
     redeemedAt:
       redeemedAt !== null
         ? new Date(redeemedAt).toISOString()
@@ -220,7 +226,12 @@ export function summarizeCard(
   };
 }
 
-const STAGE_ORDER: Record<LoyaltyStage, number> = { lista: 0, cerca: 1, "en-curso": 2, canjeada: 3 };
+const STAGE_ORDER: Record<LoyaltyStage, number> = {
+  lista: 0,
+  cerca: 1,
+  "en-curso": 2,
+  canjeada: 3,
+};
 
 /** Activas antes que canjeadas; entre activas, la que menos le falta primero. */
 export function compareCards(a: LoyaltyCard, b: LoyaltyCard): number {
@@ -229,6 +240,17 @@ export function compareCards(a: LoyaltyCard, b: LoyaltyCard): number {
     a.remaining - b.remaining ||
     (b.redeemedAt ?? "").localeCompare(a.redeemedAt ?? "")
   );
+}
+
+/**
+ * La clienta que vino más recientemente primero (último sello real: el juego de
+ * Adviento y los regalos no cuentan). Las que aún no han venido van al final.
+ */
+export function compareByRecentVisit(a: LoyaltyCard, b: LoyaltyCard): number {
+  if (a.lastVisitAt === b.lastVisitAt) return 0;
+  if (a.lastVisitAt === null) return 1;
+  if (b.lastVisitAt === null) return -1;
+  return b.lastVisitAt.localeCompare(a.lastVisitAt);
 }
 
 /** La tarjeta que importa para una clienta: la activa más cerca del premio. */
@@ -250,7 +272,12 @@ export function buildSnapshot(
     phoneKey: phoneKey(customer.mobile),
     publicId: str(customer.publicId) ?? null,
     cards: (customer.cards ?? [])
-      .map((card) => summarizeCard(card, card.campaignId ? campaignById.get(card.campaignId) : undefined))
+      .map((card) =>
+        summarizeCard(
+          card,
+          card.campaignId ? campaignById.get(card.campaignId) : undefined,
+        ),
+      )
       .sort(compareCards),
   }));
 
@@ -262,12 +289,18 @@ export function buildSnapshot(
       enabled: campaign.isEnabled,
       rewardName: campaign.rewardName ?? "",
       totalStamps: campaign.totalStamps,
-      bonusStamps: Math.min(campaign.bonusStamps ?? 0, Math.max(campaign.totalStamps - 1, 0)),
+      bonusStamps: Math.min(
+        campaign.bonusStamps ?? 0,
+        Math.max(campaign.totalStamps - 1, 0),
+      ),
       active: 0,
       lista: 0,
       cerca: 0,
       canjeadas: 0,
-      distribution: Array.from({ length: Math.max(campaign.totalStamps, 0) + 1 }, () => 0),
+      distribution: Array.from(
+        { length: Math.max(campaign.totalStamps, 0) + 1 },
+        () => 0,
+      ),
     });
   }
   for (const card of clients.flatMap((c) => c.cards)) {
@@ -314,7 +347,9 @@ export type LoyaltyRow = { client: LoyaltyClient; card: LoyaltyCard };
 export function activeRows(snapshot: LoyaltySnapshot): LoyaltyRow[] {
   return snapshot.clients
     .flatMap((client) =>
-      client.cards.filter((card) => card.stage !== "canjeada").map((card) => ({ client, card })),
+      client.cards
+        .filter((card) => card.stage !== "canjeada")
+        .map((card) => ({ client, card })),
     )
     .sort(
       (a, b) =>
