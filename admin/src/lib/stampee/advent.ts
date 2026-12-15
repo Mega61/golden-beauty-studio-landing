@@ -193,6 +193,36 @@ export function adventFrontDesk(
   };
 }
 
+/** Los regalos de una clienta, juntos. */
+export type AdventClientGroup = {
+  customerId: string;
+  customerName: string;
+  rewards: StudioAdventReward[];
+};
+
+/**
+ * Junta los regalos por clienta, para que la lista de Fidelidad sea de nombres
+ * ("Ana · 3 regalos") y no de cupones sueltos que repiten a la misma persona.
+ * Clientas por nombre; dentro de cada una se respeta el orden recibido (en
+ * Fidelidad, el que vence antes arriba).
+ */
+export function groupAdventByClient(rewards: readonly StudioAdventReward[]): AdventClientGroup[] {
+  const groups = new Map<string, AdventClientGroup>();
+  for (const reward of rewards) {
+    const group = groups.get(reward.customerId);
+    if (group) {
+      group.rewards.push(reward);
+    } else {
+      groups.set(reward.customerId, {
+        customerId: reward.customerId,
+        customerName: reward.customerName,
+        rewards: [reward],
+      });
+    }
+  }
+  return [...groups.values()].sort((a, b) => a.customerName.localeCompare(b.customerName, "es"));
+}
+
 /**
  * El mensaje para la recepción de un error de Stampee al marcar o deshacer.
  * Los 409 del contrato tienen su frase; lo demás, el genérico de quien llama.
