@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   activeRows,
   buildSnapshot,
+  compareByRecentVisit,
   clientsForPhone,
   leadingCard,
   loyaltyStage,
@@ -29,7 +30,11 @@ function card(over: Partial<StampeeCardRaw> = {}): StampeeCardRaw {
     campaignName: "Club de manos",
     stamps: 4,
     status: "Active",
-    templateSnapshot: { totalStamps: 10, rewardName: "Semipermanente gratis", bonusStamps: 1 },
+    templateSnapshot: {
+      totalStamps: 10,
+      rewardName: "Semipermanente gratis",
+      bonusStamps: 1,
+    },
     history: [],
     ...over,
   };
@@ -64,7 +69,10 @@ describe("loyaltyStage", () => {
 
 describe("summarizeCard", () => {
   it("la meta es la de la tarjeta, no la de la campaña de hoy", () => {
-    const summary = summarizeCard(card({ templateSnapshot: { totalStamps: 8 } }), CAMPAIGN);
+    const summary = summarizeCard(
+      card({ templateSnapshot: { totalStamps: 8 } }),
+      CAMPAIGN,
+    );
     expect(summary.totalStamps).toBe(8);
     expect(summary.remaining).toBe(4);
   });
@@ -138,17 +146,36 @@ describe("buildSnapshot", () => {
           card({ id: "b", status: "Redeemed", stamps: 10 }),
         ],
       },
-      { id: "c-2", name: "Ana", mobile: "+573109998877", cards: [card({ id: "c", stamps: 9 })] },
-      { id: "c-3", name: "Sofía", mobile: null, cards: [card({ id: "d", stamps: 2 })] },
+      {
+        id: "c-2",
+        name: "Ana",
+        mobile: "+573109998877",
+        cards: [card({ id: "c", stamps: 9 })],
+      },
+      {
+        id: "c-3",
+        name: "Sofía",
+        mobile: null,
+        cards: [card({ id: "d", stamps: 2 })],
+      },
       // Campaña borrada: sale en la ficha, no en las estadísticas.
-      { id: "c-4", name: "Eva", cards: [card({ id: "e", campaignId: "borrada" })] },
+      {
+        id: "c-4",
+        name: "Eva",
+        cards: [card({ id: "e", campaignId: "borrada" })],
+      },
     ],
     [CAMPAIGN, { ...CAMPAIGN, id: "camp-2", name: "Vieja", isEnabled: false }],
   );
 
   it("cuenta las etapas por campaña", () => {
     const stats = snapshot.campaigns.find((c) => c.id === "camp-1");
-    expect(stats).toMatchObject({ active: 3, lista: 1, cerca: 1, canjeadas: 1 });
+    expect(stats).toMatchObject({
+      active: 3,
+      lista: 1,
+      cerca: 1,
+      canjeadas: 1,
+    });
     expect(stats?.distribution).toHaveLength(11);
     expect(stats?.distribution[10]).toBe(1);
     expect(stats?.distribution[9]).toBe(1);
@@ -160,16 +187,25 @@ describe("buildSnapshot", () => {
   });
 
   it("las filas activas van de la más cerca del premio a la más lejos", () => {
-    expect(activeRows(snapshot).map((r) => r.card.id)).toEqual(["a", "c", "e", "d"]);
+    expect(activeRows(snapshot).map((r) => r.card.id)).toEqual([
+      "a",
+      "c",
+      "e",
+      "d",
+    ]);
   });
 
   it("cruza por teléfono en cualquier formato", () => {
-    expect(clientsForPhone(snapshot, "573001234567").map((c) => c.id)).toEqual(["c-1"]);
+    expect(clientsForPhone(snapshot, "573001234567").map((c) => c.id)).toEqual([
+      "c-1",
+    ]);
     expect(clientsForPhone(snapshot, null)).toEqual([]);
   });
 
   it("lee el link permanente de la clienta cuando Stampee lo manda, y si no queda en null", () => {
-    expect(snapshot.clients.find((c) => c.id === "c-1")?.publicId).toBe("p-laura");
+    expect(snapshot.clients.find((c) => c.id === "c-1")?.publicId).toBe(
+      "p-laura",
+    );
     expect(snapshot.clients.find((c) => c.id === "c-2")?.publicId).toBeNull();
   });
 
@@ -177,5 +213,48 @@ describe("buildSnapshot", () => {
     const laura = snapshot.clients.find((c) => c.id === "c-1");
     expect(leadingCard(laura?.cards ?? [])?.id).toBe("a");
     expect(leadingCard([])).toBeNull();
+  });
+});
+
+describe("compareByRecentVisit", () => {
+  it("pone primero a la que vino más recientemente y al final a las que no han venido", () => {
+    const vino = (id: string, ts: string | null) =>
+      summarizeCard(
+        card({
+          id,
+          history: ts ? [{ type: "stamp_add", amount: 1, timestamp: ts }] : [],
+        }),
+        CAMPAIGN,
+      );
+    const sorted = [
+      vino("vieja", "1000"),
+      vino("nunca", null),
+      vino("reciente", "9000"),
+    ].sort(compareByRecentVisit);
+    expect(sorted.map((c) => c.id)).toEqual(["reciente", "vieja", "nunca"]);
+  });
+
+  it("los sellos del juego no cuentan como visita", () => {
+    const jugo = summarizeCard(
+      card({
+        id: "jugo",
+        history: [
+          { type: "stamp_add", amount: 1, timestamp: "1000" },
+          { type: "bonus", amount: 1, timestamp: "9000" },
+        ],
+      }),
+      CAMPAIGN,
+    );
+    const vino = summarizeCard(
+      card({
+        id: "vino",
+        history: [{ type: "stamp_add", amount: 1, timestamp: "5000" }],
+      }),
+      CAMPAIGN,
+    );
+    expect([jugo, vino].sort(compareByRecentVisit).map((c) => c.id)).toEqual([
+      "vino",
+      "jugo",
+    ]);
   });
 });

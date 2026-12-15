@@ -3,9 +3,17 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 
-import { StagePill, StampDots, stageLabel } from "@/components/loyalty/StampDots";
+import {
+  StagePill,
+  StampDots,
+  stageLabel,
+} from "@/components/loyalty/StampDots";
 import { Card, CardHead, Icon } from "@/components/ui";
-import type { CampaignStats, LoyaltyCard } from "@/lib/stampee/model";
+import {
+  compareByRecentVisit,
+  type CampaignStats,
+  type LoyaltyCard,
+} from "@/lib/stampee/model";
 
 import styles from "./fidelidad.module.css";
 import { RedeemButton } from "./RedeemButton";
@@ -59,39 +67,66 @@ export function FidelidadVista({
   const listas = rows.filter((r) => r.card.stage === "lista");
   const porEnviar = rows.filter((r) => r.share?.pending);
   const cerca = rows.filter((r) => r.card.stage === "cerca");
-  const withCards = campaigns.filter((c) => c.active > 0 || c.canjeadas > 0 || c.enabled);
+  const withCards = campaigns.filter(
+    (c) => c.active > 0 || c.canjeadas > 0 || c.enabled,
+  );
 
   const filtered = useMemo(() => {
     const q = plain(query.trim());
     const digits = query.replace(/\D/g, "");
-    return rows.filter(
-      (r) =>
-        (filtro === "todas" || r.card.stage === filtro) &&
-        (campaign === "todas" || r.card.campaignId === campaign) &&
-        (q === "" ||
-          plain(r.clientName).includes(q) ||
-          (digits.length >= 3 && (r.mobile ?? "").replace(/\D/g, "").includes(digits))),
-    );
+    // La lista va por la visita más reciente; los totales de arriba ya dicen
+    // quién tiene el premio listo o está a punto.
+    return rows
+      .filter(
+        (r) =>
+          (filtro === "todas" || r.card.stage === filtro) &&
+          (campaign === "todas" || r.card.campaignId === campaign) &&
+          (q === "" ||
+            plain(r.clientName).includes(q) ||
+            (digits.length >= 3 &&
+              (r.mobile ?? "").replace(/\D/g, "").includes(digits))),
+      )
+      .sort((a, b) => compareByRecentVisit(a.card, b.card));
   }, [rows, query, filtro, campaign]);
 
   return (
     <>
       <div className={styles.kpis}>
-        <Kpi etiqueta="Premio listo" valor={listas.length} tono={listas.length > 0 ? "ok" : undefined} nota="tarjeta llena, sin aplicar" />
-        <Kpi etiqueta="A punto" valor={cerca.length} tono={cerca.length > 0 ? "warn" : undefined} nota="les faltan 1 o 2 sellos" />
+        <Kpi
+          etiqueta="Premio listo"
+          valor={listas.length}
+          tono={listas.length > 0 ? "ok" : undefined}
+          nota="tarjeta llena, sin aplicar"
+        />
+        <Kpi
+          etiqueta="A punto"
+          valor={cerca.length}
+          tono={cerca.length > 0 ? "warn" : undefined}
+          nota="les faltan 1 o 2 sellos"
+        />
         <Kpi etiqueta="Tarjetas activas" valor={rows.length} />
         {porEnviar.length === 0 ? null : (
-          <Kpi etiqueta="Por enviar" valor={porEnviar.length} tono="warn" nota="tarjetas nuevas sin mandar" />
+          <Kpi
+            etiqueta="Por enviar"
+            valor={porEnviar.length}
+            tono="warn"
+            nota="tarjetas nuevas sin mandar"
+          />
         )}
-        <Kpi etiqueta="Premios aplicados" valor={redeemedTotal} nota="desde que empezó Stampee" />
+        <Kpi
+          etiqueta="Premios aplicados"
+          valor={redeemedTotal}
+          nota="desde que empezó Stampee"
+        />
       </div>
 
       {porEnviar.length === 0 ? null : (
         <Card padded={false}>
           <CardHead title="Tarjetas por enviar" />
           <p className={styles.lead}>
-            El CRM les creó la tarjeta la noche después de su visita, pero Stampee no se la manda a
-            nadie: si no se la enviamos, no saben que la tienen.
+            El CRM les creó la tarjeta la noche después de su visita, pero
+            Stampee no se la manda a nadie: si no se la enviamos, no saben que
+            la tienen.
           </p>
           <ul className={styles.list}>
             {porEnviar.map((row) => (
@@ -105,8 +140,8 @@ export function FidelidadVista({
         <CardHead title="Premio listo para aplicar" />
         {listas.length === 0 ? (
           <p className={styles.empty}>
-            Nadie tiene la tarjeta llena ahora. Cuando alguien complete sus sellos aparece acá, y en
-            Hoy sale marcada el día de su cita.
+            Nadie tiene la tarjeta llena ahora. Cuando alguien complete sus
+            sellos aparece acá, y en Hoy sale marcada el día de su cita.
           </p>
         ) : (
           <ul className={styles.list}>
@@ -121,8 +156,8 @@ export function FidelidadVista({
         <Card padded={false}>
           <CardHead title="A punto del premio" />
           <p className={styles.lead}>
-            Les falta una o dos visitas. Buenas candidatas para un mensaje: “te falta un sello para tu
-            premio”.
+            Les falta una o dos visitas. Buenas candidatas para un mensaje: “te
+            falta un sello para tu premio”.
           </p>
           <ul className={styles.list}>
             {cerca.map((row) => (
@@ -223,8 +258,12 @@ function Fila({ row, canRedeem }: { row: FidelidadRow; canRedeem: boolean }) {
           {[
             card.campaignName,
             card.rewardName ? `Premio: ${card.rewardName}` : null,
-            gifted > 0 ? `${card.fromVisits} por visitas, ${gifted} de regalo` : null,
-            card.lastVisitAt ? `último sello ${fechaCorta(card.lastVisitAt)}` : null,
+            gifted > 0
+              ? `${card.fromVisits} por visitas, ${gifted} de regalo`
+              : null,
+            card.lastVisitAt
+              ? `último sello ${fechaCorta(card.lastVisitAt)}`
+              : null,
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -232,9 +271,15 @@ function Fila({ row, canRedeem }: { row: FidelidadRow; canRedeem: boolean }) {
       </div>
       <div className={styles.rowActions}>
         {canRedeem && card.stage === "lista" ? (
-          <RedeemButton cardId={card.id} customerName={row.clientName} rewardName={card.rewardName} />
+          <RedeemButton
+            cardId={card.id}
+            customerName={row.clientName}
+            rewardName={card.rewardName}
+          />
         ) : null}
-        {row.share ? <ShareCardButton cardId={card.id} sent={row.share.sent} /> : null}
+        {row.share ? (
+          <ShareCardButton cardId={card.id} sent={row.share.sent} />
+        ) : null}
         {row.cardUrl ? (
           <a
             className="ui-btn ui-btn--ghost ui-btn--sm"
@@ -265,7 +310,9 @@ function Campana({ campaign }: { campaign: CampaignStats }) {
       <div className={styles.campaign}>
         <div className={styles.campaignHead}>
           <h3 className={styles.campaignName}>{campaign.name}</h3>
-          {campaign.enabled ? null : <span className={styles.off}>pausada</span>}
+          {campaign.enabled ? null : (
+            <span className={styles.off}>pausada</span>
+          )}
         </div>
         <p className={styles.meta}>
           {campaign.totalStamps} sellos
@@ -279,16 +326,25 @@ function Campana({ campaign }: { campaign: CampaignStats }) {
             .join("; ")}`}
         >
           {campaign.distribution.map((n, i) => (
-            <div key={i} className={styles.col} data-full={i === last ? "true" : undefined}>
-              <span className={`ui-num ${styles.colCount}`}>{n > 0 ? n : ""}</span>
-              <span className={styles.colBar} style={{ height: `${(n / max) * 100}%` }} />
+            <div
+              key={i}
+              className={styles.col}
+              data-full={i === last ? "true" : undefined}
+            >
+              <span className={`ui-num ${styles.colCount}`}>
+                {n > 0 ? n : ""}
+              </span>
+              <span
+                className={styles.colBar}
+                style={{ height: `${(n / max) * 100}%` }}
+              />
               <span className={`ui-num ${styles.colLabel}`}>{i}</span>
             </div>
           ))}
         </div>
         <p className={styles.meta}>
-          {campaign.active} activas · {campaign.lista} con premio listo · {campaign.cerca} a punto ·{" "}
-          {campaign.canjeadas} premios aplicados
+          {campaign.active} activas · {campaign.lista} con premio listo ·{" "}
+          {campaign.cerca} a punto · {campaign.canjeadas} premios aplicados
         </p>
       </div>
     </Card>
