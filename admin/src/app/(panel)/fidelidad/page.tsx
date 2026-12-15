@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 
 import { AppShell } from "@/components/shell";
 import type { Role } from "@/components/shell/nav";
@@ -14,7 +15,7 @@ import { listAdventRewards, loadLoyalty } from "@/lib/stampee/client";
 import { activeRows } from "@/lib/stampee/model";
 
 import { normalizePhoneE164 } from "../clientes/identity";
-import { AdventGiftList } from "./AdventGiftList";
+import { AdventByClient } from "./AdventByClient";
 import styles from "./fidelidad.module.css";
 import { FidelidadVista, type FidelidadRow } from "./FidelidadVista";
 
@@ -38,7 +39,12 @@ function navRole(role: UserRole): Role {
   return role === "admin" ? "reception" : role;
 }
 
-export default async function FidelidadPage() {
+export default async function FidelidadPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ vista?: string }>;
+}) {
+  const { vista } = await searchParams;
   const session = await requireCapability("fidelidad:ver");
   const [result, canRedeem, sentIds, advent] = await Promise.all([
     loadLoyalty(),
@@ -108,6 +114,9 @@ export default async function FidelidadPage() {
   );
   const showAdvent =
     (advent.ok && advent.rewards.length > 0) || (!advent.ok && advent.status !== 404 && advent.status !== null);
+  // Adviento va en su propia pestaña para no quedar encima de la lista larga
+  // de tarjetas. Sin calendario, la pestaña no existe y se ven las tarjetas.
+  const tab: "tarjetas" | "adviento" = showAdvent && vista === "adviento" ? "adviento" : "tarjetas";
 
   return (
     <AppShell role={navRole(session.role)} title="Fidelidad">
@@ -127,6 +136,28 @@ export default async function FidelidadPage() {
           </div>
         ) : null}
         {showAdvent ? (
+          <div className="ui-seg" role="tablist" aria-label="Sección de Fidelidad">
+            <Link
+              href="/fidelidad"
+              role="tab"
+              className="ui-seg__item"
+              aria-selected={tab === "tarjetas"}
+              aria-current={tab === "tarjetas" ? "page" : undefined}
+            >
+              Tarjetas de sellos
+            </Link>
+            <Link
+              href="/fidelidad?vista=adviento"
+              role="tab"
+              className="ui-seg__item"
+              aria-selected={tab === "adviento"}
+              aria-current={tab === "adviento" ? "page" : undefined}
+            >
+              Adviento{desk && desk.available.length > 0 ? ` (${desk.available.length})` : ""}
+            </Link>
+          </div>
+        ) : null}
+        {tab === "adviento" ? (
           <Card padded={false}>
             <CardHead title="Regalos de Adviento por usar" />
             {!advent.ok ? (
@@ -139,12 +170,14 @@ export default async function FidelidadPage() {
             ) : desk ? (
               <>
                 <p className={styles.lead}>
-                  Cupones que las clientas abrieron en su calendario. Al cobrarlo: “Marcar usado”, y el
-                  descuento va en la cuenta con motivo promo y la nota “Adviento día N”.
+                  Cupones que las clientas abrieron en su calendario. Toca un nombre para ver sus
+                  regalos. Al cobrarlo: “Marcar usado”, y el descuento va en la cuenta con motivo promo
+                  y la nota “Adviento día N”.
                 </p>
                 {desk.available.length > 0 ? (
-                  <AdventGiftList
+                  <AdventByClient
                     rewards={desk.available}
+                    countLabel={(n) => (n === 1 ? "1 regalo" : `${n} regalos`)}
                     today={today}
                     canRedeem={canRedeem}
                     fichaHrefs={fichaHrefs}
@@ -153,8 +186,9 @@ export default async function FidelidadPage() {
                 {desk.recentlyUsed.length > 0 ? (
                   <>
                     <p className={styles.sub}>Usados en las últimas {ADVENT_RECENT_HOURS} horas</p>
-                    <AdventGiftList
+                    <AdventByClient
                       rewards={desk.recentlyUsed}
+                      countLabel={(n) => (n === 1 ? "1 usado" : `${n} usados`)}
                       today={today}
                       canRedeem={canRedeem}
                       fichaHrefs={fichaHrefs}
@@ -164,13 +198,14 @@ export default async function FidelidadPage() {
               </>
             ) : null}
           </Card>
-        ) : null}
-        <FidelidadVista
-          rows={rows}
-          campaigns={data.campaigns}
-          redeemedTotal={redeemed}
-          canRedeem={canRedeem}
-        />
+        ) : (
+          <FidelidadVista
+            rows={rows}
+            campaigns={data.campaigns}
+            redeemedTotal={redeemed}
+            canRedeem={canRedeem}
+          />
+        )}
       </div>
     </AppShell>
   );

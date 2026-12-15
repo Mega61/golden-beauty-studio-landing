@@ -5,6 +5,7 @@ import {
   adventErrorMessage,
   adventForCustomers,
   adventFrontDesk,
+  groupAdventByClient,
   adventKindNote,
   adventStatus,
   adventTicketNote,
@@ -161,6 +162,23 @@ describe("adventFrontDesk", () => {
     const { available, recentlyUsed } = adventFrontDesk(rows, now);
     expect(available.map((r) => r.id)).toEqual(["z", "a", "b"]);
     expect(recentlyUsed.map((r) => r.id)).toEqual(["usado"]);
+  });
+});
+
+describe("groupAdventByClient", () => {
+  it("una fila por clienta, por nombre, con sus regalos en el orden recibido", () => {
+    const rows = [
+      reward({ id: "s1", customerId: "s", customerName: "Sofía" }),
+      reward({ id: "a1", customerId: "a", customerName: "Ángela" }),
+      reward({ id: "s2", customerId: "s", customerName: "Sofía" }),
+    ];
+    const groups = groupAdventByClient(rows);
+    expect(groups.map((g) => g.customerName)).toEqual(["Ángela", "Sofía"]);
+    expect(groups[1].rewards.map((r) => r.id)).toEqual(["s1", "s2"]);
+  });
+
+  it("sin regalos, sin filas", () => {
+    expect(groupAdventByClient([])).toEqual([]);
   });
 });
 
