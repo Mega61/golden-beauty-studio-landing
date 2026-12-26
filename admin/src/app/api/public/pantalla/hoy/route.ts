@@ -44,7 +44,9 @@ export async function GET(req: NextRequest) {
 
     const summary = daySummary({
       now,
-      providers: providers.map((p) => ({
+      // Un perfil sin servicios no atiende a nadie (la reserva pública tampoco lo
+      // ofrece): su horario no puede contar como hueco. Sus citas sí se cuentan.
+      providers: providers.filter((p) => (p.services ?? []).length > 0).map((p) => ({
         id: p.id,
         name: "",
         workingPlan: p.settings?.workingPlan ?? null,
