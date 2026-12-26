@@ -46,6 +46,7 @@
 #   WHATSAPP_APP_SECRET       WHATSAPP_VERIFY_TOKEN                   (webhook de estado de Meta)
 #   WHATSAPP_GRAPH_VERSION    WHATSAPP_TEMPLATE_LANG                  (opcionales, con valor por defecto)
 #   WHATSAPP_TPL_CONFIRMACION WHATSAPP_TPL_RECORDATORIO               (opcionales, con valor por defecto)
+#   PANTALLA_TOKEN            (opcional: pantalla de escritorio, `openssl rand -hex 32`)
 #   MYSQL_HOST                MYSQL_PORT             (respaldo)
 #   BACKUP_GBS_USER           BACKUP_GBS_PASSWORD    (respaldo, RW sobre gbs_admin)
 #   BACKUP_EA_USER            BACKUP_EA_PASSWORD     (respaldo, RO sobre easyappointments)
@@ -189,6 +190,10 @@ services:
       WHATSAPP_TEMPLATE_LANG: ${WHATSAPP_TEMPLATE_LANG:-}
       WHATSAPP_TPL_CONFIRMACION: ${WHATSAPP_TPL_CONFIRMACION:-}
       WHATSAPP_TPL_RECORDATORIO: ${WHATSAPP_TPL_RECORDATORIO:-}
+
+      # Llave de solo lectura de `/admin/api/public/pantalla/hoy` (citas del día
+      # en puras horas). Vacía, la ruta responde 404.
+      PANTALLA_TOKEN: ${PANTALLA_TOKEN:-}
 
       # Dónde buscar `last-run.txt` y `last-status.txt`, que escribe
       # `db-backup`. Sin esta variable Diagnóstico muestra el respaldo como

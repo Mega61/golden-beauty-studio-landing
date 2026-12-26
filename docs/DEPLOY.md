@@ -345,6 +345,7 @@ En la misma pantalla, **Environment variables**. Ninguna de estas entra al repo;
 | `WHATSAPP_TOKEN` / `WHATSAPP_PHONE_NUMBER_ID` | token permanente del *System User* y el *Phone number ID* — opcionales, ver abajo |
 | `WHATSAPP_APP_SECRET` / `WHATSAPP_VERIFY_TOKEN` | secreto de la app de Meta y la frase del webhook — opcionales |
 | `WHATSAPP_TEMPLATE_LANG` / `WHATSAPP_TPL_CONFIRMACION` / `WHATSAPP_TPL_RECORDATORIO` / `WHATSAPP_GRAPH_VERSION` | opcionales: `es`, `confirmacion_cita`, `recordatorio_cita`, `v23.0` |
+| `PANTALLA_TOKEN` | `openssl rand -hex 32` — opcional. Llave de solo lectura de `/admin/api/public/pantalla/hoy`; sin ella la ruta responde 404 |
 | `MYSQL_HOST` / `MYSQL_PORT` | `mysql-transversal` / `3306` (respaldo) |
 | `BACKUP_GBS_USER` / `BACKUP_GBS_PASSWORD` | `gbs_admin` y su contraseña |
 | `BACKUP_EA_USER` / `BACKUP_EA_PASSWORD` | `gbs_ea_ro` y su contraseña |
