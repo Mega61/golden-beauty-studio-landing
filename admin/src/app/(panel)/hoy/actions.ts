@@ -60,6 +60,7 @@ import {
   getGiftCardByCode,
   invalidateLoyalty,
   loadLoyalty,
+  issueNextCard,
   redeemCard,
   listAdventRewards,
   redeemAdventReward,
@@ -994,6 +995,16 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
 
   await marcarCompletadaAlCerrar(ea, appointment);
 
+  // --- La tarjeta que sigue: Golden Rosé ------------------------------------
+  //
+  // La clienta que se llevó el 15 % de su tarjeta sale con la Golden Rosé ya
+  // creada; esta visita es su primer sello (lo pone el CRM esta noche). Mejor
+  // esfuerzo: la cuenta ya quedó, y si Stampee falla se puede emitir a mano.
+  // Reabrir la cuenta no crea otra: si ya tiene una activa, se reusa.
+  if (resolved?.promo?.kind === "premio" && loyaltyReward !== null) {
+    await darTarjetaSiguiente(ea, appointment, actorName, pricing.promoDate ?? instantToEaLocal(now).slice(0, 10));
+  }
+
   revalidatePath("/hoy");
 
   return {
@@ -1150,6 +1161,34 @@ async function loadLoyaltyRewardFor(
       "El premio de la tarjeta de sellos ya no le toca a esta cita (ya se usó en otra visita). " +
       "Quita la promo de la cuenta y vuelve a guardar.",
   };
+}
+
+/** Emite la Golden Rosé tras cobrar el premio. Nunca lanza: solo deja log. */
+async function darTarjetaSiguiente(
+  ea: ReturnType<typeof createEaClient>,
+  appointment: { customerId: number | null },
+  actorName: string,
+  today: string,
+): Promise<void> {
+  try {
+    const customer = await customerOf(ea, appointment.customerId);
+    if (customer === null || !customer.phone) {
+      console.error("[hoy] sin celular de la clienta: no se emitió la Golden Rosé", appointment.customerId);
+      return;
+    }
+    const issued = await issueNextCard({
+      phone: customer.phone,
+      name: customer.name,
+      actorName: `${actorName} (al cobrar el premio)`,
+      today,
+    });
+    if (!issued.ok && !("skipped" in issued)) {
+      console.error("[hoy] Stampee no emitió la Golden Rosé", appointment.customerId, issued.message);
+    }
+  } catch (error) {
+    unstable_rethrow(error);
+    console.error("[hoy] no se pudo emitir la Golden Rosé", error);
+  }
 }
 
 /** Deshace una redención hecha en esta misma llamada. Mejor esfuerzo, con log. */

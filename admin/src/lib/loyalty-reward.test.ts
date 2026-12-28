@@ -5,6 +5,7 @@ import { summarizeCard } from "@/lib/stampee/model";
 import {
   loyaltyCardFromReason,
   loyaltyRewardReasonText,
+  nextCardCampaign,
   pendingLoyaltyReward,
   rewardPercent,
 } from "./loyalty-reward";
@@ -141,5 +142,19 @@ describe("summarizeCard — los días de la tarjeta", () => {
       undefined,
     );
     expect(summary.lastVisitDay).toBe("2026-12-12");
+  });
+});
+
+describe("nextCardCampaign", () => {
+  const camp = (id: string, name: string, isEnabled = true) => ({ id, name, isEnabled });
+
+  it("encuentra Golden Rosé aunque cambien tildes, mayúsculas o espacios", () => {
+    const campaigns = [camp("a", "Golden Beauty Studio"), camp("b", " golden rose ")];
+    expect(nextCardCampaign(campaigns)?.id).toBe("b");
+    expect(nextCardCampaign([camp("c", "GOLDEN ROSÉ")])?.id).toBe("c");
+  });
+  it("apagada o inexistente: no hay tarjeta que emitir", () => {
+    expect(nextCardCampaign([camp("b", "Golden Rosé", false)])).toBeNull();
+    expect(nextCardCampaign([camp("a", "Golden Beauty Studio"), camp("w", "Te extrañamos!")])).toBeNull();
   });
 });

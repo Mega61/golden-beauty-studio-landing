@@ -112,3 +112,30 @@ export function loyaltyCardFromReason(reason: string | null | undefined): string
   const id = reason.slice(prefix.length).trim();
   return id === "" ? null : id;
 }
+
+// ── La tarjeta que sigue: Golden Rosé ───────────────────────────────────────
+//
+// Pedido de la dueña (2026-12-27): la clienta que se lleva el 15 % de su
+// tarjeta llena sale con la tarjeta **Golden Rosé** ya creada, y el servicio
+// con el 15 % es su primer sello. El panel la emite al guardar la cuenta con el
+// premio (nace con los sellos de regalo de la campaña); el sello de la visita
+// lo pone el CRM esa noche, como todos (la tarjeta nueva es la más reciente,
+// así que las visitas caen ahí).
+
+/** El nombre de la campaña de Stampee que sigue a una tarjeta del 15 %. */
+export const NEXT_CARD_CAMPAIGN_NAME = "Golden Rosé";
+
+const normalizeName = (name: string) =>
+  name.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase();
+
+/**
+ * La campaña de la tarjeta que sigue, si está prendida en Stampee. Se busca por
+ * el nombre (sin tildes ni mayúsculas): `null` si no está o la apagaron, y
+ * entonces no se emite nada.
+ */
+export function nextCardCampaign<C extends { id: string; name: string; isEnabled: boolean }>(
+  campaigns: readonly C[],
+): C | null {
+  const wanted = normalizeName(NEXT_CARD_CAMPAIGN_NAME);
+  return campaigns.find((c) => c.isEnabled && normalizeName(c.name) === wanted) ?? null;
+}
