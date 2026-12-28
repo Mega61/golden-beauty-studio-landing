@@ -469,6 +469,8 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
       appointment,
       draft.loyaltyCardId,
       loyaltyCardFromReason(existing.variance_reason),
+      db,
+      data.eaAppointmentId,
     );
     if (lookup.kind === "later") return masTarde(lookup.message);
     if (lookup.kind === "gone") return rechazo(lookup.message);
@@ -1132,10 +1134,20 @@ async function loadLoyaltyRewardFor(
   appointment: { customerId: number | null; start: EaLocalDateTime },
   cardId: string,
   savedCardId: string | null,
+  db: ReturnType<typeof getDb>,
+  eaAppointmentId: number,
 ): Promise<LoyaltyRewardLookup> {
   const customer = await customerOf(ea, appointment.customerId);
   if (customer === null) {
     return { kind: "later", message: "No se pudo leer la clienta para el premio de la tarjeta. Se reintenta solo." };
+  }
+  let byCard: Map<string, number>;
+  try {
+    byCard = await repositories(db).appointmentFinance.listLoyaltyRewardUses();
+  } catch (error) {
+    unstable_rethrow(error);
+    console.error("[hoy] no se pudo leer qué premios ya se cobraron", error);
+    return { kind: "later", message: "La base no respondió para el premio de la tarjeta. Se reintenta solo." };
   }
   invalidateLoyalty();
   const loyalty = await loadLoyalty();
@@ -1144,7 +1156,7 @@ async function loadLoyaltyRewardFor(
   }
   const cards = clientsForPhone(loyalty.data, customer.phone).flatMap((client) => client.cards);
   const day = appointment.start.slice(0, 10);
-  const pending = pendingLoyaltyReward(cards, day);
+  const pending = pendingLoyaltyReward(cards, day, { byCard, appointmentId: eaAppointmentId });
   if (pending !== null && pending.cardId === cardId) return { kind: "ok", reward: pending };
 
   const card = cards.find((c) => c.id === cardId);

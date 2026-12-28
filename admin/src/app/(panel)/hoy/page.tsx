@@ -179,6 +179,15 @@ export default async function HoyPage({
           .catch(() => null)
       : null;
 
+  // Qué premios de tarjeta ya se cobraron y en qué cita: sin esto, la cita
+  // siguiente a la del 15 % lo vería pendiente otra vez. Sin la base, se cae a
+  // la regla de los sellos.
+  const rewardUses = loyalty?.ok
+    ? await repositories(getDb())
+        .appointmentFinance.listLoyaltyRewardUses()
+        .catch(() => null)
+    : null;
+
   const appointments = citas.map((appointment) => {
     if (!loyalty?.ok) return appointment;
     const clients = clientsForPhone(loyalty.data, appointment.customerPhone);
@@ -187,7 +196,11 @@ export default async function HoyPage({
       adventRewards === null ? 0 : availableCouponCount(adventRewards, clients.map((c) => c.id));
     const e164 = normalizePhoneE164(appointment.customerPhone);
     const card = leadingCard(cards);
-    const reward = pendingLoyaltyReward(cards, appointment.start.slice(0, 10));
+    const reward = pendingLoyaltyReward(
+      cards,
+      appointment.start.slice(0, 10),
+      rewardUses === null ? undefined : { byCard: rewardUses, appointmentId: appointment.eaAppointmentId },
+    );
     const share =
       sentCardIds === null
         ? null

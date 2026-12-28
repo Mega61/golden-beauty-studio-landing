@@ -181,6 +181,27 @@ export function appointmentFinanceRepository(db: Db) {
       return new Set(rows.map((r) => r.ea_appointment_id));
     },
 
+    /**
+     * Qué cuenta se llevó el premio de cada tarjeta de sellos: id de la
+     * tarjeta en Stampee → cita. Sale del motivo `premio-tarjeta · <id>`.
+     * Desde 2026-12-27 la visita del premio no le pone sello a la Golden Rosé,
+     * así que "ya se usó" se lee de acá y no de los sellos.
+     */
+    async listLoyaltyRewardUses(): Promise<Map<string, number>> {
+      const rows = await db
+        .selectFrom("appointment_finance")
+        .select(["ea_appointment_id", "variance_reason"])
+        .where("variance_reason", "like", "premio-tarjeta · %")
+        .where("closed_at", "is not", null)
+        .execute();
+      const uses = new Map<string, number>();
+      for (const row of rows) {
+        const id = row.variance_reason?.slice("premio-tarjeta · ".length).trim();
+        if (id) uses.set(id, row.ea_appointment_id);
+      }
+      return uses;
+    },
+
     async update(id: number, patch: AppointmentFinanceUpdate): Promise<void> {
       await db
         .updateTable("appointment_finance")

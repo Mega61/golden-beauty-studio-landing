@@ -66,6 +66,18 @@ describe("pendingLoyaltyReward", () => {
     expect(pendingLoyaltyReward([canjeada], "2026-12-24")).toMatchObject({ cardId: "a", needsRedeem: false });
   });
 
+  it("ya cobrado en otra cuenta: la cita siguiente no lo vuelve a ver (la Golden Rosé no tiene sello de esa visita)", () => {
+    const canjeada = card({ id: "a", stage: "canjeada", redeemedDay: "2026-12-24", lastVisitDay: "2026-12-03" });
+    const rose = card({ id: "r", campaignName: "Golden Rosé", rewardName: "kit sorpresa", stamps: 2, lastVisitDay: null });
+    const byCard = new Map([["a", 129]]);
+    expect(pendingLoyaltyReward([canjeada, rose], "2027-01-10", { byCard, appointmentId: 140 })).toBeNull();
+    // La misma cuenta reabierta lo sigue viendo.
+    expect(pendingLoyaltyReward([canjeada, rose], "2026-12-24", { byCard, appointmentId: 129 })).toMatchObject({
+      cardId: "a",
+      needsRedeem: false,
+    });
+  });
+
   it("canjeada y ya volvió después: esa visita ya se lo llevó", () => {
     const canjeada = card({ id: "a", stage: "canjeada", redeemedDay: "2026-12-08", lastVisitDay: "2026-11-17" });
     const nueva = card({ id: "b", lastVisitDay: "2026-12-12" });

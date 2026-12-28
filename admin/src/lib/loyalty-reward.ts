@@ -18,6 +18,9 @@ import type { LoyaltyCard } from "@/lib/stampee/model";
  * - **Tarjeta llena** (`lista`) llenada en una visita anterior: el premio se
  *   aplica en esta cuenta y el servidor cierra la tarjeta en Stampee al
  *   guardarla (`needsRedeem`).
+ * - **Ninguna tarjeta cuyo premio ya se cobró en otra cuenta** (`used`): desde
+ *   2026-12-27 la visita del 15 % no le pone sello a la Golden Rosé, así que
+ *   sin esto la cita siguiente lo volvería a ver pendiente.
  * - **Tarjeta ya canjeada** con el botón, y la clienta **no ha vuelto** desde
  *   ese día: es la cuenta que se iba a llevar el descuento. "No ha vuelto" se
  *   lee de los sellos: cada visita cerrada le pone un sello a la tarjeta nueva,
@@ -67,8 +70,15 @@ function minusDays(day: string, days: number): string {
 export function pendingLoyaltyReward(
   cards: readonly LoyaltyCard[],
   appointmentDay: string,
+  used?: { byCard: ReadonlyMap<string, number>; appointmentId: number },
 ): LoyaltyRewardQuote | null {
   const since = minusDays(appointmentDay, REDEEMED_REWARD_WINDOW_DAYS);
+  // Ya cobrado en OTRA cuenta (`listLoyaltyRewardUses()`): no vuelve a tocar.
+  // La misma cuenta reabierta sí lo sigue viendo.
+  const usedElsewhere = (c: LoyaltyCard) => {
+    const by = used?.byCard.get(c.id);
+    return by !== undefined && by !== used?.appointmentId;
+  };
   const visitedBetween = (from: string) =>
     cards.some((c) => {
       const day = c.lastVisitDay ?? null;
@@ -76,7 +86,7 @@ export function pendingLoyaltyReward(
     });
 
   const redeemed = cards
-    .filter((c) => c.stage === "canjeada" && rewardPercent(c.rewardName) !== null)
+    .filter((c) => c.stage === "canjeada" && rewardPercent(c.rewardName) !== null && !usedElsewhere(c))
     .filter((c) => {
       const day = c.redeemedDay ?? null;
       return day !== null && day >= since && day <= appointmentDay && !visitedBetween(day);
@@ -116,11 +126,10 @@ export function loyaltyCardFromReason(reason: string | null | undefined): string
 // ── La tarjeta que sigue: Golden Rosé ───────────────────────────────────────
 //
 // Pedido de la dueña (2026-12-27): la clienta que se lleva el 15 % de su
-// tarjeta llena sale con la tarjeta **Golden Rosé** ya creada, y el servicio
-// con el 15 % es su primer sello. El panel la emite al guardar la cuenta con el
-// premio (nace con los sellos de regalo de la campaña); el sello de la visita
-// lo pone el CRM esa noche, como todos (la tarjeta nueva es la más reciente,
-// así que las visitas caen ahí).
+// tarjeta llena sale con la tarjeta **Golden Rosé** ya creada, con solo los 2
+// sellos de regalo de la campaña. La visita del 15 % **no** le pone sello: es
+// la visita de la tarjeta vieja (el CRM se la cuenta a la canjeada). Las
+// siguientes visitas sí caen en la Golden Rosé.
 
 /** El nombre de la campaña de Stampee que sigue a una tarjeta del 15 %. */
 export const NEXT_CARD_CAMPAIGN_NAME = "Golden Rosé";
