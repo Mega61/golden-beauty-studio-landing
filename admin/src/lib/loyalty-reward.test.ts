@@ -4,6 +4,7 @@ import type { LoyaltyCard } from "@/lib/stampee/model";
 import { summarizeCard } from "@/lib/stampee/model";
 import {
   loyaltyCardFromReason,
+  hasFullCardWaiting,
   loyaltyRewardReasonText,
   nextCardCampaign,
   pendingLoyaltyReward,
@@ -168,5 +169,18 @@ describe("nextCardCampaign", () => {
   it("apagada o inexistente: no hay tarjeta que emitir", () => {
     expect(nextCardCampaign([camp("b", "Golden Rosé", false)])).toBeNull();
     expect(nextCardCampaign([camp("a", "Golden Beauty Studio"), camp("w", "Te extrañamos!")])).toBeNull();
+  });
+});
+
+describe("hasFullCardWaiting", () => {
+  it("llena desde una visita anterior: hay que darle la Golden Rosé aunque no use el 15 %", () => {
+    const llena = card({ id: "a", stage: "lista", stamps: 8, remaining: 0, lastVisitDay: "2026-12-03" });
+    expect(hasFullCardWaiting([llena], "2026-12-24")).toBe(true);
+  });
+  it("la visita que la llenó todavía no; tampoco una en curso ni una de kit", () => {
+    expect(hasFullCardWaiting([card({ id: "a", stage: "lista", lastVisitDay: "2026-12-24" })], "2026-12-24")).toBe(false);
+    expect(hasFullCardWaiting([card({ id: "b" })], "2026-12-24")).toBe(false);
+    const kit = card({ id: "k", stage: "lista", rewardName: "kit sorpresa", lastVisitDay: "2026-12-03" });
+    expect(hasFullCardWaiting([kit], "2026-12-24")).toBe(false);
   });
 });

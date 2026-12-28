@@ -129,7 +129,9 @@ export function loyaltyCardFromReason(reason: string | null | undefined): string
 // tarjeta llena sale con la tarjeta **Golden Rosé** ya creada, con solo los 2
 // sellos de regalo de la campaña. La visita del 15 % **no** le pone sello: es
 // la visita de la tarjeta vieja (el CRM se la cuenta a la canjeada). Las
-// siguientes visitas sí caen en la Golden Rosé.
+// siguientes visitas sí caen en la Golden Rosé. Si en esa cuenta ganó otra
+// promo, la Golden Rosé se emite igual (`hasFullCardWaiting`) y el 15 % sigue
+// pendiente para otra visita.
 
 /** El nombre de la campaña de Stampee que sigue a una tarjeta del 15 %. */
 export const NEXT_CARD_CAMPAIGN_NAME = "Golden Rosé";
@@ -147,4 +149,16 @@ export function nextCardCampaign<C extends { id: string; name: string; isEnabled
 ): C | null {
   const wanted = normalizeName(NEXT_CARD_CAMPAIGN_NAME);
   return campaigns.find((c) => c.isEnabled && normalizeName(c.name) === wanted) ?? null;
+}
+
+/**
+ * ¿La primera tarjeta ya no tiene dónde poner sellos? Llena (`lista`) desde una
+ * visita anterior, con premio de %. Entonces la Golden Rosé se emite aunque en
+ * esta cuenta haya ganado otra promo (dueña, 2026-12-27): el 15 % queda
+ * guardado para otra visita, pero las visitas necesitan una tarjeta donde caer.
+ */
+export function hasFullCardWaiting(cards: readonly LoyaltyCard[], appointmentDay: string): boolean {
+  return cards.some(
+    (c) => c.stage === "lista" && rewardPercent(c.rewardName) !== null && (c.lastVisitDay ?? "") < appointmentDay,
+  );
 }

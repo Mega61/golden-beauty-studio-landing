@@ -71,6 +71,7 @@ import {
 } from "@/lib/stampee/client";
 import { clientsForPhone } from "@/lib/stampee/model";
 import {
+  hasFullCardWaiting,
   loyaltyCardFromReason,
   pendingLoyaltyReward,
   rewardPercent,
@@ -1003,9 +1004,15 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
   // creada; esta visita es su primer sello (lo pone el CRM esta noche). Mejor
   // esfuerzo: la cuenta ya quedó, y si Stampee falla se puede emitir a mano.
   // Reabrir la cuenta no crea otra: si ya tiene una activa, se reusa.
-  if (resolved?.promo?.kind === "premio" && loyaltyReward !== null) {
-    await darTarjetaSiguiente(ea, appointment, actorName, pricing.promoDate ?? instantToEaLocal(now).slice(0, 10));
-  }
+  // También si ganó otra promo pero la primera tarjeta ya está llena: no tiene
+  // dónde poner más sellos, y el 15 % queda para otra visita.
+  await darTarjetaSiguiente(
+    ea,
+    appointment,
+    actorName,
+    pricing.promoDate ?? instantToEaLocal(now).slice(0, 10),
+    resolved?.promo?.kind === "premio" && loyaltyReward !== null,
+  );
 
   revalidatePath("/hoy");
 
@@ -1175,18 +1182,31 @@ async function loadLoyaltyRewardFor(
   };
 }
 
-/** Emite la Golden Rosé tras cobrar el premio. Nunca lanza: solo deja log. */
+/**
+ * Emite la Golden Rosé si se cobró el premio o si la primera tarjeta ya está
+ * llena (`hasFullCardWaiting`). Nunca lanza: solo deja log.
+ */
 async function darTarjetaSiguiente(
   ea: ReturnType<typeof createEaClient>,
   appointment: { customerId: number | null },
   actorName: string,
   today: string,
+  premioCobrado: boolean,
 ): Promise<void> {
   try {
     const customer = await customerOf(ea, appointment.customerId);
     if (customer === null || !customer.phone) {
-      console.error("[hoy] sin celular de la clienta: no se emitió la Golden Rosé", appointment.customerId);
+      if (premioCobrado) {
+        console.error("[hoy] sin celular de la clienta: no se emitió la Golden Rosé", appointment.customerId);
+      }
       return;
+    }
+    if (!premioCobrado) {
+      // La caché de un minuto basta: una tarjeta llena lo está desde otra noche.
+      const loyalty = await loadLoyalty();
+      if (!loyalty.ok) return;
+      const cards = clientsForPhone(loyalty.data, customer.phone).flatMap((client) => client.cards);
+      if (!hasFullCardWaiting(cards, today)) return;
     }
     const issued = await issueNextCard({
       phone: customer.phone,
