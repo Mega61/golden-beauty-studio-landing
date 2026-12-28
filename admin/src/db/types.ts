@@ -287,6 +287,12 @@ export interface AppointmentFinanceTable {
    * cualquier otro caso: la propina viaja en el primer pago.
    */
   tip_method: Generated<PaymentMethod | null>;
+  /**
+   * Migración `035`. El id en Stampee de la tarjeta de sellos que **gastó**
+   * esta cuenta: la visita que sigue a la tarjeta llena, con o sin el 15 %.
+   * `null` = ninguna.
+   */
+  loyalty_card_id: Generated<string | null>;
 
   created_at: CreatedAt;
   updated_at: UpdatedAt;

@@ -60,6 +60,8 @@ import {
   getGiftCardByCode,
   invalidateLoyalty,
   loadLoyalty,
+  loadLoyaltyWithin,
+  issueNextCard,
   redeemCard,
   listAdventRewards,
   redeemAdventReward,
@@ -468,10 +470,30 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
       appointment,
       draft.loyaltyCardId,
       loyaltyCardFromReason(existing.variance_reason),
+      db,
+      data.eaAppointmentId,
     );
     if (lookup.kind === "later") return masTarde(lookup.message);
     if (lookup.kind === "gone") return rechazo(lookup.message);
     loyaltyReward = lookup.reward;
+  }
+
+  // --- La tarjeta que gasta esta visita, con o sin el 15 % -----------------
+  //
+  // Regla de la dueña (2026-12-27): la visita que sigue a la tarjeta llena
+  // gasta el premio aunque gane otra promo (el 15 % se pierde), no le pone
+  // sello a ninguna tarjeta y le emite la Golden Rosé. Una cuenta que ya gastó
+  // una tarjeta la conserva al reabrirse; las demás solo la buscan al cerrarse
+  // por primera vez, para que corregir una cuenta vieja no cierre tarjetas.
+  const savedSpentCard = existing.loyalty_card_id ?? null;
+  let spentCard: { cardId: string; needsRedeem: boolean } | null =
+    savedSpentCard !== null
+      ? { cardId: savedSpentCard, needsRedeem: false }
+      : loyaltyReward !== null
+        ? { cardId: loyaltyReward.cardId, needsRedeem: loyaltyReward.needsRedeem }
+        : null;
+  if (spentCard === null && existing.closed_at === null) {
+    spentCard = await spentCardFor(db, ea, appointment, data.eaAppointmentId);
   }
 
   // --- El regalo de Adviento, fresco de Stampee ---------------------------
@@ -724,6 +746,7 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
     closed_at: now,
     gift_card_code: usedGift?.code ?? null,
     tip_method: tipMethod,
+    loyalty_card_id: spentCard?.cardId ?? null,
   } as const;
 
   // --- La comisión que ya se calculó sobre estos renglones -------------------
@@ -994,6 +1017,26 @@ export async function cerrarCuenta(input: CloseTicketInput): Promise<CloseTicket
 
   await marcarCompletadaAlCerrar(ea, appointment);
 
+  // --- La tarjeta que sigue: Golden Rosé ------------------------------------
+  //
+  // La visita gastó la tarjeta llena (con o sin el 15 %): si ganó otra promo,
+  // la tarjeta se cierra igual en Stampee, y la clienta sale con la Golden Rosé
+  // y sus 2 sellos de regalo. Esta visita no suma sello en ninguna. Mejor
+  // esfuerzo: la cuenta ya quedó, y si Stampee falla se puede hacer a mano.
+  if (spentCard !== null && savedSpentCard === null) {
+    const today = pricing.promoDate ?? instantToEaLocal(now).slice(0, 10);
+    if (spentCard.needsRedeem && resolved?.promo?.kind !== "premio") {
+      const closedCard = await redeemCard(spentCard.cardId, {
+        actorName: `${actorName} (al cobrar, ganó otra promo: el 15 % se pierde)`,
+        today,
+      });
+      if (!closedCard.ok) {
+        console.error("[hoy] Stampee no cerró la tarjeta llena", spentCard.cardId, closedCard.message);
+      }
+    }
+    await darTarjetaSiguiente(ea, appointment, actorName, today);
+  }
+
   revalidatePath("/hoy");
 
   return {
@@ -1121,10 +1164,20 @@ async function loadLoyaltyRewardFor(
   appointment: { customerId: number | null; start: EaLocalDateTime },
   cardId: string,
   savedCardId: string | null,
+  db: ReturnType<typeof getDb>,
+  eaAppointmentId: number,
 ): Promise<LoyaltyRewardLookup> {
   const customer = await customerOf(ea, appointment.customerId);
   if (customer === null) {
     return { kind: "later", message: "No se pudo leer la clienta para el premio de la tarjeta. Se reintenta solo." };
+  }
+  let byCard: Map<string, number>;
+  try {
+    byCard = await repositories(db).appointmentFinance.listLoyaltyRewardUses();
+  } catch (error) {
+    unstable_rethrow(error);
+    console.error("[hoy] no se pudo leer qué premios ya se cobraron", error);
+    return { kind: "later", message: "La base no respondió para el premio de la tarjeta. Se reintenta solo." };
   }
   invalidateLoyalty();
   const loyalty = await loadLoyalty();
@@ -1133,7 +1186,7 @@ async function loadLoyaltyRewardFor(
   }
   const cards = clientsForPhone(loyalty.data, customer.phone).flatMap((client) => client.cards);
   const day = appointment.start.slice(0, 10);
-  const pending = pendingLoyaltyReward(cards, day);
+  const pending = pendingLoyaltyReward(cards, day, { byCard, appointmentId: eaAppointmentId });
   if (pending !== null && pending.cardId === cardId) return { kind: "ok", reward: pending };
 
   const card = cards.find((c) => c.id === cardId);
@@ -1150,6 +1203,67 @@ async function loadLoyaltyRewardFor(
       "El premio de la tarjeta de sellos ya no le toca a esta cita (ya se usó en otra visita). " +
       "Quita la promo de la cuenta y vuelve a guardar.",
   };
+}
+
+/** Emite la Golden Rosé tras gastar la tarjeta llena. Nunca lanza: solo deja log. */
+async function darTarjetaSiguiente(
+  ea: ReturnType<typeof createEaClient>,
+  appointment: { customerId: number | null },
+  actorName: string,
+  today: string,
+): Promise<void> {
+  try {
+    const customer = await customerOf(ea, appointment.customerId);
+    if (customer === null || !customer.phone) {
+      console.error("[hoy] sin celular de la clienta: no se emitió la Golden Rosé", appointment.customerId);
+      return;
+    }
+    const issued = await issueNextCard({
+      phone: customer.phone,
+      name: customer.name,
+      actorName: `${actorName} (al gastar la tarjeta llena)`,
+      today,
+    });
+    if (!issued.ok && !("skipped" in issued)) {
+      console.error("[hoy] Stampee no emitió la Golden Rosé", appointment.customerId, issued.message);
+    }
+  } catch (error) {
+    unstable_rethrow(error);
+    console.error("[hoy] no se pudo emitir la Golden Rosé", error);
+  }
+}
+
+/**
+ * La tarjeta que gasta esta visita aunque el 15 % no se aplique (ganó otra
+ * promo, la promo va apagada, cortesía): la misma que el premio buscaría
+ * (`pendingLoyaltyReward`). `null` si no hay, o si Stampee o la base no
+ * responden: entonces la visita no gasta nada y la tarjeta sigue esperando.
+ */
+async function spentCardFor(
+  db: ReturnType<typeof getDb>,
+  ea: ReturnType<typeof createEaClient>,
+  appointment: { customerId: number | null; start: EaLocalDateTime },
+  eaAppointmentId: number,
+): Promise<{ cardId: string; needsRedeem: boolean } | null> {
+  try {
+    const customer = await customerOf(ea, appointment.customerId);
+    if (customer === null) return null;
+    // Con tope: Stampee lento no puede trabar el cobro.
+    const loyalty = await loadLoyaltyWithin(3_000);
+    if (loyalty === null || !loyalty.ok) return null;
+    const cards = clientsForPhone(loyalty.data, customer.phone).flatMap((client) => client.cards);
+    if (cards.length === 0) return null;
+    const byCard = await repositories(db).appointmentFinance.listLoyaltyRewardUses();
+    const pending = pendingLoyaltyReward(cards, appointment.start.slice(0, 10), {
+      byCard,
+      appointmentId: eaAppointmentId,
+    });
+    return pending === null ? null : { cardId: pending.cardId, needsRedeem: pending.needsRedeem };
+  } catch (error) {
+    unstable_rethrow(error);
+    console.error("[hoy] no se pudo ver si la visita gasta una tarjeta llena", error);
+    return null;
+  }
 }
 
 /** Deshace una redención hecha en esta misma llamada. Mejor esfuerzo, con log. */

@@ -5,6 +5,7 @@ import { summarizeCard } from "@/lib/stampee/model";
 import {
   loyaltyCardFromReason,
   loyaltyRewardReasonText,
+  nextCardCampaign,
   pendingLoyaltyReward,
   rewardPercent,
 } from "./loyalty-reward";
@@ -63,6 +64,23 @@ describe("pendingLoyaltyReward", () => {
   it("canjeada con el botón y la clienta no ha vuelto: le toca, sin canjear de nuevo", () => {
     const canjeada = card({ id: "a", stage: "canjeada", redeemedDay: "2026-12-08", lastVisitDay: "2026-12-03" });
     expect(pendingLoyaltyReward([canjeada], "2026-12-24")).toMatchObject({ cardId: "a", needsRedeem: false });
+  });
+
+  it("llena pero ya gastada por otra cuenta (Stampee no la alcanzó a cerrar): no vuelve a tocar", () => {
+    const llena = card({ id: "a", stage: "lista", stamps: 8, remaining: 0, lastVisitDay: "2026-12-03" });
+    expect(pendingLoyaltyReward([llena], "2027-01-10", { byCard: new Map([["a", 129]]), appointmentId: 140 })).toBeNull();
+  });
+
+  it("ya cobrado en otra cuenta: la cita siguiente no lo vuelve a ver (la Golden Rosé no tiene sello de esa visita)", () => {
+    const canjeada = card({ id: "a", stage: "canjeada", redeemedDay: "2026-12-24", lastVisitDay: "2026-12-03" });
+    const rose = card({ id: "r", campaignName: "Golden Rosé", rewardName: "kit sorpresa", stamps: 2, lastVisitDay: null });
+    const byCard = new Map([["a", 129]]);
+    expect(pendingLoyaltyReward([canjeada, rose], "2027-01-10", { byCard, appointmentId: 140 })).toBeNull();
+    // La misma cuenta reabierta lo sigue viendo.
+    expect(pendingLoyaltyReward([canjeada, rose], "2026-12-24", { byCard, appointmentId: 129 })).toMatchObject({
+      cardId: "a",
+      needsRedeem: false,
+    });
   });
 
   it("canjeada y ya volvió después: esa visita ya se lo llevó", () => {
@@ -141,5 +159,19 @@ describe("summarizeCard — los días de la tarjeta", () => {
       undefined,
     );
     expect(summary.lastVisitDay).toBe("2026-12-12");
+  });
+});
+
+describe("nextCardCampaign", () => {
+  const camp = (id: string, name: string, isEnabled = true) => ({ id, name, isEnabled });
+
+  it("encuentra Golden Rosé aunque cambien tildes, mayúsculas o espacios", () => {
+    const campaigns = [camp("a", "Golden Beauty Studio"), camp("b", " golden rose ")];
+    expect(nextCardCampaign(campaigns)?.id).toBe("b");
+    expect(nextCardCampaign([camp("c", "GOLDEN ROSÉ")])?.id).toBe("c");
+  });
+  it("apagada o inexistente: no hay tarjeta que emitir", () => {
+    expect(nextCardCampaign([camp("b", "Golden Rosé", false)])).toBeNull();
+    expect(nextCardCampaign([camp("a", "Golden Beauty Studio"), camp("w", "Te extrañamos!")])).toBeNull();
   });
 });

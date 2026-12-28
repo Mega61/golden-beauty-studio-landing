@@ -181,6 +181,34 @@ export function appointmentFinanceRepository(db: Db) {
       return new Set(rows.map((r) => r.ea_appointment_id));
     },
 
+    /**
+     * Qué cuenta gastó cada tarjeta de sellos: id de la tarjeta en Stampee →
+     * cita. Sale de `loyalty_card_id` (migración `035`) y, para las cuentas de
+     * antes, del motivo `premio-tarjeta · <id>`. La visita del premio no le
+     * pone sello a ninguna tarjeta, así que "ya se gastó" se lee de acá.
+     */
+    async listLoyaltyRewardUses(): Promise<Map<string, number>> {
+      const rows = await db
+        .selectFrom("appointment_finance")
+        .select(["ea_appointment_id", "variance_reason", "loyalty_card_id"])
+        .where("closed_at", "is not", null)
+        .where((eb) =>
+          eb.or([
+            eb("loyalty_card_id", "is not", null),
+            eb("variance_reason", "like", "premio-tarjeta · %"),
+          ]),
+        )
+        .execute();
+      const uses = new Map<string, number>();
+      for (const row of rows) {
+        const fromReason = row.variance_reason?.startsWith("premio-tarjeta · ")
+          ? row.variance_reason.slice("premio-tarjeta · ".length).trim()
+          : null;
+        for (const id of [row.loyalty_card_id, fromReason]) if (id) uses.set(id, row.ea_appointment_id);
+      }
+      return uses;
+    },
+
     async update(id: number, patch: AppointmentFinanceUpdate): Promise<void> {
       await db
         .updateTable("appointment_finance")

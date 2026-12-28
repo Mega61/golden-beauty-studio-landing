@@ -1,5 +1,7 @@
 import "server-only";
 
+import { NEXT_CARD_CAMPAIGN_NAME, nextCardCampaign } from "@/lib/loyalty-reward";
+
 import { adventErrorMessage, type AdventReward, type StudioAdventReward } from "./advent";
 import {
   buildSnapshot,
@@ -18,8 +20,9 @@ import {
  * (`/gift-cards`) tienen su propio bloque, delimitado. Fuera de ellas escribe
  * dos cosas:
  * **aplicar el premio** de una tarjeta llena, igual que lo hace el kiosko de
- * Stampee, y **emitir la tarjeta de regalo** de "Te extrañamos"
- * ({@link issueWinbackCard}), que nace con los sellos que pone la campaña.
+ * Stampee, y **emitir tarjetas nuevas**: la de regalo de "Te extrañamos"
+ * ({@link issueWinbackCard}) y la Golden Rosé al cobrar el 15 %
+ * ({@link issueNextCard}), que nacen con los sellos que pone la campaña.
  * El **calendario de Adviento** (`/advent/rewards`) va en su bloque, al final:
  * leer los regalos y marcarlos usados (o deshacerlo).
  * Sellos sueltos no los escribe nunca: los pone el CRM cada noche desde las
@@ -621,6 +624,62 @@ export async function issueWinbackCard(input: {
   actorName: string;
   today: string;
 }): Promise<WinbackCardOutcome> {
+  return issueCampaignCard({
+    ...input,
+    pick: (campaigns) => campaigns.find((c) => c.id === input.campaignId) ?? null,
+    label: "Te extrañamos",
+    missingMessage: 'La campaña de "Te extrañamos" ya no está en Stampee.',
+    requireLink: true,
+  });
+}
+
+export type NextCardOutcome =
+  | WinbackCardOutcome
+  /** Golden Rosé no está o está apagada en Stampee: no se emitió nada, y está bien. */
+  | { ok: false; skipped: true; message: string };
+
+/**
+ * Le emite a la clienta la tarjeta **Golden Rosé** al cobrarle el 15 % de su
+ * tarjeta llena (`nextCardCampaign()` en `lib/loyalty-reward.ts`). Mismas
+ * reglas que {@link issueWinbackCard}: lee fresco, nunca crea una segunda ficha
+ * para el mismo celular y, si ya tiene una Golden Rosé activa, la devuelve sin
+ * crear otra (reabrir la cuenta no regala dos). No necesita el link público:
+ * la tarjeta queda en su link permanente de siempre.
+ */
+export async function issueNextCard(input: {
+  phone: string;
+  name: string;
+  actorName: string;
+  today: string;
+}): Promise<NextCardOutcome> {
+  let missing = false;
+  const outcome = await issueCampaignCard({
+    ...input,
+    pick: (campaigns) => {
+      const campaign = nextCardCampaign(campaigns);
+      missing = campaign === null;
+      return campaign;
+    },
+    label: NEXT_CARD_CAMPAIGN_NAME,
+    missingMessage: `La campaña "${NEXT_CARD_CAMPAIGN_NAME}" no está prendida en Stampee.`,
+    requireLink: false,
+  });
+  return missing && !outcome.ok ? { ...outcome, skipped: true } : outcome;
+}
+
+/** Emite una tarjeta nueva de una campaña (la de "Te extrañamos", Golden Rosé…). */
+async function issueCampaignCard(input: {
+  phone: string;
+  name: string;
+  actorName: string;
+  today: string;
+  pick: (campaigns: StampeeCampaignRaw[]) => StampeeCampaignRaw | null;
+  /** Para el renglón de emisión: "Te extrañamos · desde el panel por …". */
+  label: string;
+  missingMessage: string;
+  /** `true` = sin link público no se emite (la de "Te extrañamos" se manda por WhatsApp). */
+  requireLink: boolean;
+}): Promise<WinbackCardOutcome> {
   const config = stampeeConfigFromEnv();
   if (config === null) return { ok: false, message: "Stampee no está configurado en el panel." };
 
@@ -636,13 +695,13 @@ export async function issueWinbackCard(input: {
         .catch(() => null),
     ]);
   } catch (error) {
-    console.error("[stampee] no se pudo leer antes de emitir la tarjeta de regalo", error);
+    console.error(`[stampee] no se pudo leer antes de emitir la tarjeta (${input.label})`, error);
     return { ok: false, message: "Stampee no respondió. No se emitió nada; intenta en un momento." };
   }
   const cardBaseUrl = config.appUrl && slug ? `${config.appUrl}/${slug}` : null;
   // Sin link no hay qué mandar: se corta ANTES de emitir, para no dejar una
   // tarjeta de regalo que nadie le va a enviar.
-  if (cardBaseUrl === null) {
+  if (cardBaseUrl === null && input.requireLink) {
     return {
       ok: false,
       message: config.appUrl
@@ -651,8 +710,8 @@ export async function issueWinbackCard(input: {
     };
   }
 
-  const campaign = campaigns.find((c) => c.id === input.campaignId);
-  if (!campaign) return { ok: false, message: "La campaña de \"Te extrañamos\" ya no está en Stampee." };
+  const campaign = input.pick(campaigns);
+  if (!campaign) return { ok: false, message: input.missingMessage };
   if (!campaign.isEnabled) {
     return { ok: false, message: `La campaña "${campaign.name}" está apagada en Stampee. Actívala para emitir tarjetas.` };
   }
@@ -676,7 +735,7 @@ export async function issueWinbackCard(input: {
         customerId: customer.id,
         card: summary(existing),
         created: false,
-        cardBaseUrl,
+        cardBaseUrl: cardBaseUrl ?? "",
         publicId: customer.publicId ?? null,
       };
     }
@@ -707,13 +766,13 @@ export async function issueWinbackCard(input: {
           date: input.today,
           timestamp: Date.now(),
           title: "Card Issued",
-          remarks: `Te extrañamos · desde el panel por ${input.actorName}`.slice(0, 500),
+          remarks: `${input.label} · desde el panel por ${input.actorName}`.slice(0, 500),
         }),
       });
     } catch (error) {
       // Sin el renglón, Stampee y el CRM toman los sellos de regalo de la
       // campaña, que hoy dice lo mismo: se sigue.
-      console.error("[stampee] la tarjeta de regalo quedó sin renglón de emisión", error);
+      console.error(`[stampee] la tarjeta (${input.label}) quedó sin renglón de emisión`, error);
     }
 
     return {
@@ -721,12 +780,12 @@ export async function issueWinbackCard(input: {
       customerId,
       card: summary(card),
       created: true,
-      cardBaseUrl,
+      cardBaseUrl: cardBaseUrl ?? "",
       // `POST /cards` trae el link permanente de la clienta (`customerPublicId`).
       publicId: card.customerPublicId ?? known?.publicId ?? null,
     };
   } catch (error) {
-    console.error("[stampee] no se pudo emitir la tarjeta de regalo", error);
+    console.error(`[stampee] no se pudo emitir la tarjeta (${input.label})`, error);
     return { ok: false, message: "Stampee no aceptó la tarjeta nueva. Intenta de nuevo." };
   } finally {
     invalidateLoyalty();

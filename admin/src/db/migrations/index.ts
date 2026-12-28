@@ -44,7 +44,8 @@
  * (`winback_config` + `winback_offer`, el regalo "Te extrañamos" para las
  * clientas que no vuelven) y `033` (tarjetas regalo: `gift_card_sale`, el
  * método de pago `bono` y el código de la tarjeta en la cuenta) y `034`
- * (adelantos: `appointment_deposit` y el método de pago `abono`).
+ * (adelantos: `appointment_deposit` y el método de pago `abono`) y `035`
+ * (`appointment_finance.loyalty_card_id`, la tarjeta de sellos que gastó la cuenta).
  * El mecanismo sigue siendo el mismo — el número lo reparte quien coordina, no
  * el paquete— y el libro `schema_migration` con checksum sigue siendo el que
  * detecta que alguien editó una migración ya aplicada.
@@ -86,6 +87,7 @@ import { migration as m031 } from "./031-booking-attribution";
 import { migration as m032 } from "./032-winback";
 import { migration as m033 } from "./033-gift-cards";
 import { migration as m034 } from "./034-appointment-deposits";
+import { migration as m035 } from "./035-loyalty-card-used";
 
 export const MIGRATIONS: readonly Migration[] = [
   m001,
@@ -122,6 +124,7 @@ export const MIGRATIONS: readonly Migration[] = [
   m032,
   m033,
   m034,
+  m035,
 ];
 
 /**
