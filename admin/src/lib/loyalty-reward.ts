@@ -18,9 +18,10 @@ import type { LoyaltyCard } from "@/lib/stampee/model";
  * - **Tarjeta llena** (`lista`) llenada en una visita anterior: el premio se
  *   aplica en esta cuenta y el servidor cierra la tarjeta en Stampee al
  *   guardarla (`needsRedeem`).
- * - **Ninguna tarjeta cuyo premio ya se cobró en otra cuenta** (`used`): desde
- *   2026-12-27 la visita del 15 % no le pone sello a la Golden Rosé, así que
- *   sin esto la cita siguiente lo volvería a ver pendiente.
+ * - **Ninguna tarjeta que ya gastó otra cuenta** (`used`): desde 2026-12-27
+ *   la visita que sigue a la tarjeta llena la gasta con o sin el 15 % y no le
+ *   pone sello a ninguna tarjeta, así que sin esto la cita siguiente lo
+ *   volvería a ver pendiente.
  * - **Tarjeta ya canjeada** con el botón, y la clienta **no ha vuelto** desde
  *   ese día: es la cuenta que se iba a llevar el descuento. "No ha vuelto" se
  *   lee de los sellos: cada visita cerrada le pone un sello a la tarjeta nueva,
@@ -100,6 +101,7 @@ export function pendingLoyaltyReward(
   const full = cards.find(
     (c) =>
       c.stage === "lista" &&
+      !usedElsewhere(c) &&
       rewardPercent(c.rewardName) !== null &&
       (c.lastVisitDay ?? "") < appointmentDay,
   );
@@ -130,8 +132,8 @@ export function loyaltyCardFromReason(reason: string | null | undefined): string
 // sellos de regalo de la campaña. La visita del 15 % **no** le pone sello: es
 // la visita de la tarjeta vieja (el CRM se la cuenta a la canjeada). Las
 // siguientes visitas sí caen en la Golden Rosé. Si en esa cuenta ganó otra
-// promo, la Golden Rosé se emite igual (`hasFullCardWaiting`) y el 15 % sigue
-// pendiente para otra visita.
+// promo, la visita gasta la tarjeta igual: se cierra, el 15 % se pierde y la
+// Golden Rosé se emite (`appointment_finance.loyalty_card_id`, migración 035).
 
 /** El nombre de la campaña de Stampee que sigue a una tarjeta del 15 %. */
 export const NEXT_CARD_CAMPAIGN_NAME = "Golden Rosé";
@@ -149,16 +151,4 @@ export function nextCardCampaign<C extends { id: string; name: string; isEnabled
 ): C | null {
   const wanted = normalizeName(NEXT_CARD_CAMPAIGN_NAME);
   return campaigns.find((c) => c.isEnabled && normalizeName(c.name) === wanted) ?? null;
-}
-
-/**
- * ¿La primera tarjeta ya no tiene dónde poner sellos? Llena (`lista`) desde una
- * visita anterior, con premio de %. Entonces la Golden Rosé se emite aunque en
- * esta cuenta haya ganado otra promo (dueña, 2026-12-27): el 15 % queda
- * guardado para otra visita, pero las visitas necesitan una tarjeta donde caer.
- */
-export function hasFullCardWaiting(cards: readonly LoyaltyCard[], appointmentDay: string): boolean {
-  return cards.some(
-    (c) => c.stage === "lista" && rewardPercent(c.rewardName) !== null && (c.lastVisitDay ?? "") < appointmentDay,
-  );
 }

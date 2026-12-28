@@ -4,7 +4,6 @@ import type { LoyaltyCard } from "@/lib/stampee/model";
 import { summarizeCard } from "@/lib/stampee/model";
 import {
   loyaltyCardFromReason,
-  hasFullCardWaiting,
   loyaltyRewardReasonText,
   nextCardCampaign,
   pendingLoyaltyReward,
@@ -65,6 +64,11 @@ describe("pendingLoyaltyReward", () => {
   it("canjeada con el botón y la clienta no ha vuelto: le toca, sin canjear de nuevo", () => {
     const canjeada = card({ id: "a", stage: "canjeada", redeemedDay: "2026-12-08", lastVisitDay: "2026-12-03" });
     expect(pendingLoyaltyReward([canjeada], "2026-12-24")).toMatchObject({ cardId: "a", needsRedeem: false });
+  });
+
+  it("llena pero ya gastada por otra cuenta (Stampee no la alcanzó a cerrar): no vuelve a tocar", () => {
+    const llena = card({ id: "a", stage: "lista", stamps: 8, remaining: 0, lastVisitDay: "2026-12-03" });
+    expect(pendingLoyaltyReward([llena], "2027-01-10", { byCard: new Map([["a", 129]]), appointmentId: 140 })).toBeNull();
   });
 
   it("ya cobrado en otra cuenta: la cita siguiente no lo vuelve a ver (la Golden Rosé no tiene sello de esa visita)", () => {
@@ -169,18 +173,5 @@ describe("nextCardCampaign", () => {
   it("apagada o inexistente: no hay tarjeta que emitir", () => {
     expect(nextCardCampaign([camp("b", "Golden Rosé", false)])).toBeNull();
     expect(nextCardCampaign([camp("a", "Golden Beauty Studio"), camp("w", "Te extrañamos!")])).toBeNull();
-  });
-});
-
-describe("hasFullCardWaiting", () => {
-  it("llena desde una visita anterior: hay que darle la Golden Rosé aunque no use el 15 %", () => {
-    const llena = card({ id: "a", stage: "lista", stamps: 8, remaining: 0, lastVisitDay: "2026-12-03" });
-    expect(hasFullCardWaiting([llena], "2026-12-24")).toBe(true);
-  });
-  it("la visita que la llenó todavía no; tampoco una en curso ni una de kit", () => {
-    expect(hasFullCardWaiting([card({ id: "a", stage: "lista", lastVisitDay: "2026-12-24" })], "2026-12-24")).toBe(false);
-    expect(hasFullCardWaiting([card({ id: "b" })], "2026-12-24")).toBe(false);
-    const kit = card({ id: "k", stage: "lista", rewardName: "kit sorpresa", lastVisitDay: "2026-12-03" });
-    expect(hasFullCardWaiting([kit], "2026-12-24")).toBe(false);
   });
 });
